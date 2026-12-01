@@ -98,10 +98,14 @@ func (s *Store) CreateTicketWithAttachments(input CreateTicket, attachments []Cr
 	if err := insertTicketCreatedEventTx(tx, ticket, EventActorFromUser(actor), now); err != nil {
 		return Ticket{}, err
 	}
+	ticket, err = getTicketTx(tx, ticket.ID)
+	if err != nil {
+		return Ticket{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		return Ticket{}, err
 	}
-	return s.GetTicket(ticket.ID)
+	return ticket, nil
 }
 
 func (s *Store) ListTicketSummariesPage(user User, filter TicketSummaryFilter) (TicketSummaryPage, error) {

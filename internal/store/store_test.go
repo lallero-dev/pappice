@@ -401,6 +401,34 @@ func TestSaveTicketIsTransactional(t *testing.T) {
 	}
 }
 
+func TestCreateTicketRollsBackOnAttachmentReadError(t *testing.T) {
+	tracker := openTestStore(t, filepath.Join(t.TempDir(), "tracker.db"))
+	admin, err := tracker.CreateFirstAdmin(CreateUser{Email: "admin@example.test", Password: "correct horse"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	productID := mustListProducts(t, tracker, admin)[0].ID
+	_, err = tracker.db.Exec(`CREATE TRIGGER unreadable_attachment AFTER INSERT ON attachments BEGIN
+		UPDATE attachments SET created_at = 'invalid' WHERE id = NEW.id;
+	END`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = tracker.CreateTicketWithAttachments(
+		CreateTicket{ProductID: productID, ActorUserID: admin.ID, Title: "Upload"},
+		[]CreateAttachment{{Filename: "file.txt", ContentType: "text/plain", SizeBytes: 1, SHA256: "hash", StorageKey: "file"}},
+	)
+	if err == nil || !strings.Contains(err.Error(), "invalid database timestamp") {
+		t.Fatalf("read attachment: %v", err)
+	}
+	var tickets, files, events int
+	err = tracker.db.QueryRow(`SELECT (SELECT count(*) FROM tickets), (SELECT count(*) FROM attachments),
+		(SELECT count(*) FROM domain_events WHERE type = 'ticket.created')`).Scan(&tickets, &files, &events)
+	if err != nil || tickets != 0 || files != 0 || events != 0 {
+		t.Fatalf("after rollback: %d tickets, %d attachments, %d events, %v", tickets, files, events, err)
+	}
+}
+
 func TestTicketAttachmentsHydrateWithTicketAndComments(t *testing.T) {
 	tracker := openTestStore(t, filepath.Join(t.TempDir(), "tracker.db"))
 	admin, err := tracker.CreateFirstAdmin(CreateUser{Email: "admin@example.test", Password: "correct horse"})
