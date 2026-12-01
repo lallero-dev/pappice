@@ -170,15 +170,12 @@ func (s *Server) projectAppDomainEvent(eventType string, payload store.AppEventP
 	if payload.AccountLink == nil {
 		return nil
 	}
-	user, err := s.store.GetUser(payload.AccountLink.UserID)
+	link, user, err := s.store.GetAccountLink(payload.AccountLink.Token)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil
 	}
 	if err != nil {
 		return err
-	}
-	if user.Disabled {
-		return nil
 	}
 	var emailEvent string
 	switch eventType {
@@ -189,7 +186,7 @@ func (s *Server) projectAppDomainEvent(eventType string, payload store.AppEventP
 	default:
 		return fmt.Errorf("account link payload on %s event", eventType)
 	}
-	projection.EmailNotifications = append(projection.EmailNotifications, s.accountLinkEmailNotifications(emailEvent, user, payload.AccountLink.Token, payload.AccountLink.ExpiresAt)...)
+	projection.EmailNotifications = append(projection.EmailNotifications, s.accountLinkEmailNotifications(emailEvent, user, payload.AccountLink.Token, link.ExpiresAt)...)
 	return nil
 }
 

@@ -183,6 +183,11 @@ func (s *Store) UpdateUser(id int64, patch UpdateUser) (User, error) {
 			return User{}, err
 		}
 	}
+	if user.Email != before.Email {
+		if err := invalidateAccountLinksTx(tx, user.ID, user.UpdatedAt); err != nil {
+			return User{}, err
+		}
+	}
 	if user.Disabled && !before.Disabled {
 		if err := cancelPendingUserEmailsTx(tx, user.ID); err != nil {
 			return User{}, err
@@ -761,6 +766,11 @@ func userPatchEventDetails(before, after User, patch UpdateUser) map[string]any 
 	return details
 }
 
+func invalidateAccountLinksTx(tx *sql.Tx, userID int64, now time.Time) error {
+	_, err := tx.Exec(`UPDATE account_links SET used_at = ? WHERE user_id = ? AND used_at IS NULL`, formatTime(now), userID)
+	return err
+}
+
 func createAccountLinkTx(tx *sql.Tx, userID int64, purpose string, expiresFor time.Duration) (AccountLink, string, error) {
 	purpose = strings.TrimSpace(purpose)
 	if !slices.Contains(accountLinkPurposes, purpose) {
@@ -774,10 +784,7 @@ func createAccountLinkTx(tx *sql.Tx, userID int64, purpose string, expiresFor ti
 		return AccountLink{}, "", err
 	}
 	now := time.Now().UTC()
-	if _, err := tx.Exec(
-		`UPDATE account_links SET used_at = ? WHERE user_id = ? AND used_at IS NULL`,
-		formatTime(now), userID,
-	); err != nil {
+	if err := invalidateAccountLinksTx(tx, userID, now); err != nil {
 		return AccountLink{}, "", err
 	}
 	result, err := tx.Exec(

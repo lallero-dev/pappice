@@ -126,6 +126,9 @@ func enqueueEmailNotificationsTx(tx *sql.Tx, inputs []CreateEmailNotification, n
 			if err != nil {
 				return nil, err
 			}
+			if strings.HasPrefix(event, "account.") && recipientEmail != "" && recipientEmail != recipient.Email {
+				continue
+			}
 			recipientEmail = recipient.Email
 			recipientName = recipient.DisplayName
 		}
@@ -230,13 +233,12 @@ func emailRecipient(q rowQueryer, userID, ticketID int64) (EmailRecipient, error
 			ELSE `+requesterTicketRead+` END`, userID, ticketID))
 }
 
-// CheckEmailDelivery discards ticket mail whose recipient can no longer read
-// the ticket at the queued address. Account and test mail have no ticket.
+// CheckEmailDelivery rechecks the queued address and, for ticket mail, read access.
 func (s *Store) CheckEmailDelivery(n EmailNotification) (bool, error) {
-	if n.TicketID == 0 && !strings.HasPrefix(n.Event, "ticket.") {
+	if n.Event == "email.test" && n.TicketID == 0 {
 		return true, nil
 	}
-	if n.TicketID > 0 {
+	if n.TicketID > 0 || strings.HasPrefix(n.Event, "account.") {
 		recipient, err := emailRecipient(s.db, n.UserID, n.TicketID)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return false, err

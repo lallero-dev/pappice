@@ -97,7 +97,7 @@ func TestTicketEmailsUseEventComment(t *testing.T) {
 	}
 }
 
-func TestAccountLinkProjectionResolvesUserByID(t *testing.T) {
+func TestAccountLinkEmailFollowsAccountChanges(t *testing.T) {
 	tracker, err := store.Open(filepath.Join(t.TempDir(), "pappice.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
@@ -107,7 +107,7 @@ func TestAccountLinkProjectionResolvesUserByID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create admin: %v", err)
 	}
-	user, _, _, err := tracker.CreateUserWithSetupLink(store.CreateUser{
+	user, _, token, err := tracker.CreateUserWithSetupLink(store.CreateUser{
 		Email: "old@example.test",
 		Role:  "staff",
 		Event: store.EventContext{Enabled: true, Actor: store.EventActorFromUser(admin)},
@@ -115,9 +115,8 @@ func TestAccountLinkProjectionResolvesUserByID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create pending user: %v", err)
 	}
-	newEmail := "new@example.test"
 	newName := "Current Name"
-	if _, err := tracker.UpdateUser(user.ID, store.UpdateUser{Email: &newEmail, DisplayName: &newName}); err != nil {
+	if _, err := tracker.UpdateUser(user.ID, store.UpdateUser{DisplayName: &newName}); err != nil {
 		t.Fatalf("update pending user: %v", err)
 	}
 	events := mustDomainEvents(t, tracker, 10)
@@ -131,18 +130,33 @@ func TestAccountLinkProjectionResolvesUserByID(t *testing.T) {
 		t.Fatalf("project account event: %v", err)
 	}
 	if len(projection.EmailNotifications) != 1 || projection.EmailNotifications[0].UserID != user.ID ||
-		projection.EmailNotifications[0].RecipientEmail != newEmail || projection.EmailNotifications[0].RecipientName != newName {
+		projection.EmailNotifications[0].RecipientEmail != user.Email || projection.EmailNotifications[0].RecipientName != newName {
 		t.Fatalf("email notifications = %#v", projection.EmailNotifications)
 	}
-	if err := tracker.DeleteUser(user.ID, store.EventContext{}); err != nil {
-		t.Fatalf("delete pending user: %v", err)
+	queued, err := tracker.EnqueueEmailNotifications(projection.EmailNotifications)
+	if err != nil || len(queued) != 1 {
+		t.Fatalf("queued setup email = %v, %v", queued, err)
+	}
+	newEmail := "new@example.test"
+	if _, err := tracker.UpdateUser(user.ID, store.UpdateUser{Email: &newEmail}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := tracker.GetAccountLink(token); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("old setup link: %v", err)
+	}
+	claimed, err := tracker.ClaimEmailNotifications(1, time.Minute)
+	if err != nil || len(claimed) != 1 {
+		t.Fatalf("claim setup email = %v, %v", claimed, err)
+	}
+	if deliver, err := tracker.CheckEmailDelivery(claimed[0]); err != nil || deliver {
+		t.Fatalf("deliver to previous address = %t, %v", deliver, err)
+	}
+	if queued, err := tracker.EnqueueEmailNotifications(projection.EmailNotifications); err != nil || len(queued) != 0 {
+		t.Fatalf("stale projection queued after address change = %v, %v", queued, err)
 	}
 	projection, err = server.domainEventProjection(events[0])
-	if err != nil {
-		t.Fatalf("project deleted account event: %v", err)
-	}
-	if len(projection.EmailNotifications) != 0 {
-		t.Fatalf("deleted account notifications = %#v", projection.EmailNotifications)
+	if err != nil || len(projection.EmailNotifications) != 0 {
+		t.Fatalf("revoked link projected = %v, %v", projection.EmailNotifications, err)
 	}
 }
 

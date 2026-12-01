@@ -87,7 +87,8 @@ counts. See [account types and product roles](./access.md).
 Passwords use PBKDF2-SHA256. Successful login rehashes passwords whose stored
 parameters fall below the requirements in `internal/security`. Account setup and
 password reset consume one-time links, set the password, and update reset state
-in one transaction.
+in one transaction. Changing the account email invalidates outstanding setup and
+reset links. An admin can issue a fresh link for the new address.
 
 ## Frontend
 
