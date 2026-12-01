@@ -232,6 +232,14 @@ func TestAPIAuthAndCSRFContracts(t *testing.T) {
 	_, server, client := newTestServer(t)
 	adminCookie, adminCSRF := setupAdmin(t, client, server.URL)
 
+	for _, path := range []string{"/tickets", "/api/session", "/api/tickets"} {
+		resp, body := doJSON(t, client, http.MethodGet, server.URL+path, nil, adminCookie, "", "")
+		requireStatus(t, resp, body, http.StatusOK)
+		if got := resp.Header.Get("Cache-Control"); got != "no-store" {
+			t.Errorf("%s: Cache-Control = %q, want no-store", path, got)
+		}
+	}
+
 	resp, body := doJSON(t, client, http.MethodPost, server.URL+"/api/tokens", map[string]any{"name": "contract"}, adminCookie, adminCSRF, server.URL)
 	requireStatus(t, resp, body, http.StatusCreated)
 	tokenValue := decodeString(t, body, "value")

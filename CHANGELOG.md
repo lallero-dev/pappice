@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Clear the previous account's ticket view on logout.
 - Check ticket read access before queuing and sending notification emails.
 - Add optional IMAP reception of requester replies, including attachments, with
   sender checks and durable deduplication.

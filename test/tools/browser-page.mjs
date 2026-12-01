@@ -89,20 +89,18 @@ function formatException(details) {
   return lines.join("\n");
 }
 
-async function waitForDocumentReady(cdp) {
+async function waitForDocumentReady(cdp, previousTimeOrigin = null) {
   const deadline = Date.now() + 12000;
   while (Date.now() < deadline) {
     try {
-      await runInPage(cdp, async () => {
-        const { waitFor } = pageTools();
-        await waitFor(() => document.readyState === "complete" && window.location.href !== "about:blank", "document ready", 12000);
-        return true;
-      });
-      return;
+      const ready = await runInPage(cdp, (previous) => {
+        return document.readyState === "complete" && location.href !== "about:blank" && performance.timeOrigin !== previous;
+      }, previousTimeOrigin);
+      if (ready) return;
     } catch (error) {
       if (!isTransientNavigationError(error)) throw error;
-      await sleep(100);
     }
+    await sleep(100);
   }
   throw new Error("Timed out waiting for document ready after navigation");
 }

@@ -188,13 +188,28 @@ try {
 
   const customer = await runInPage(page, async () => {
     const { setValue, waitFor } = pageTools();
+    const title = "Created inside WebAssembly";
+    const search = document.querySelector("#searchInput");
+    const list = document.querySelector("#ticketList");
+    const detail = document.querySelector("#ticketDetailPane");
+    document.querySelector("#ticketsTab").click();
+    setValue(search, title);
+    const row = await waitFor(() => [...list.querySelectorAll(".ticket-row")].find((item) => item.textContent.includes(title)), "admin search result");
+    row.click();
+    await waitFor(() => detail.textContent.includes("Works offline"), "admin ticket detail");
     document.querySelector("#logoutButton").click();
     await waitFor(() => !document.querySelector("#authView").hidden, "logout");
+    if (list.textContent.includes(title) || detail.textContent.includes("Works offline") || search.value) {
+      throw new Error("Ticket state survived demo logout");
+    }
     const form = document.querySelector("#loginForm");
     setValue(form.elements.email, "customer@example.test");
     setValue(form.elements.password, "pappice-demo");
     form.requestSubmit();
     await waitFor(() => !document.querySelector("#appView").hidden, "customer sign in", 20000);
+    if (list.textContent.includes(title) || detail.textContent.includes("Works offline")) {
+      throw new Error("Customer view contains the previous account's ticket");
+    }
     const { request } = await import("./static/api.js");
     const { platform } = await import("./static/platform.js");
     const admin = await platform.fetch("/api/tokens");

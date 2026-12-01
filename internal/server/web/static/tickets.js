@@ -25,6 +25,13 @@ export function resetTickets() {
   setSelectedTicket(null, { updateRoute: false });
   state.renderedTicketDetailId = null;
   commentDrafts.clear();
+  state.tickets = [];
+  state.ticketCounts = emptyTicketCounts();
+  state.ticketPage = { limit: TICKET_PAGE_SIZE, offset: 0, hasMore: false };
+  resetTicketFilters();
+  els.ticketList.replaceChildren();
+  els.ticketDetailPane.replaceChildren();
+  renderTicketsUnreadBadge(0);
 }
 
 function bindTicketEvents() {
@@ -489,7 +496,7 @@ function usesDefaultStatusView() {
   return !state.filters.statusCustomized && sameStatuses(state.filters.statuses, defaultStatusFilters());
 }
 
-function clearTicketFilters() {
+function resetTicketFilters() {
   state.filters.q = "";
   state.filters.assigneeUserId = "";
   state.filters.statuses = defaultStatusFilters();
@@ -500,6 +507,10 @@ function clearTicketFilters() {
   els.productFilter.value = "";
   els.assigneeFilter.value = "";
   els.unreadFilter.checked = false;
+}
+
+function clearTicketFilters() {
+  resetTicketFilters();
   updateProductActions();
   renderCounts();
   loadTickets({ resetPage: true }).catch(showError);

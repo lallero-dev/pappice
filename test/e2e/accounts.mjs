@@ -104,7 +104,7 @@ async function completeCustomerSetup(cdp, setupLink) {
 }
 
 async function logout(cdp) {
-  await runInPage(cdp, async () => {
+  const previous = await runInPage(cdp, async () => {
     const { waitFor } = pageTools();
     document.querySelector("#profileButton").click();
     await waitFor(() => {
@@ -112,10 +112,16 @@ async function logout(cdp) {
       return popover && !popover.hidden;
     }, "profile menu");
     document.querySelector("#logoutButton").click();
-    await waitFor(() => {
-      const form = document.querySelector("#loginForm");
-      return form && !form.hidden;
-    }, "login form after logout");
+    return performance.timeOrigin;
+  });
+  await waitForDocumentReady(cdp, previous);
+  await runInPage(cdp, async () => {
+    const { waitFor } = pageTools();
+    await waitFor(() => !document.querySelector("#authView").hidden && !document.querySelector("#loginForm").hidden, "login form after logout");
+    if (location.pathname !== "/tickets" || location.hash || document.querySelector("#searchInput").value ||
+      document.querySelector("#ticketList").children.length || document.querySelector("#ticketDetailPane").children.length) {
+      throw new Error("Ticket state survived logout");
+    }
     return true;
   });
 }

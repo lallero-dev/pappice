@@ -10,6 +10,7 @@ import {
   state
 } from "./state.js";
 import { request } from "./api.js";
+import { platform } from "./platform.js";
 import {
   accountName,
   canAccessProductsView,
@@ -245,13 +246,15 @@ function renderAccountLinkForm({ purpose, user = null, expiresAt = "", loading =
 }
 
 async function enterApp() {
-  showApp();
+  const user = state.user;
   if (!isCustomer()) {
     await loadUsers();
   } else {
     renderAssigneeFilter();
   }
   await loadProducts();
+  if (state.user !== user) return;
+  showApp();
   await applyRoute();
   startTicketRefreshLoop();
 }
@@ -259,6 +262,7 @@ async function enterApp() {
 function showAuth(mode) {
   resetTickets();
   state.user = null;
+  state.view = "tickets";
   state.csrf = "";
   document.body.classList.remove("app-mode");
   clearAppAlert();
@@ -459,7 +463,9 @@ function bindEvents() {
     closeProfileMenu();
     try {
       await request("/api/logout", { method: "POST" });
+      router.navigate({ view: "tickets" }, { replace: true });
       showAuth("login");
+      platform.reloadAfterLogout?.();
     } catch (error) {
       showError(error);
     }
