@@ -7,8 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
+	"pappice/internal/backup/snapshot"
 	"pappice/internal/store"
 )
 
@@ -83,42 +83,18 @@ func directorySize(path string) (int64, error) {
 
 func backupStatus(dir string) map[string]any {
 	dir = defaultString(dir, defaultBackupDir)
-	status := map[string]any{"path": dir}
-	entries, err := os.ReadDir(dir)
+	status := map[string]any{"path": dir, "latest_name": ""}
+	info, err := snapshot.Latest(dir)
 	if err != nil {
-		if os.IsNotExist(err) {
-			status["latest_name"] = ""
-			return status
+		if !errors.Is(err, fs.ErrNotExist) {
+			status["error"] = err.Error()
 		}
-		status["error"] = err.Error()
 		return status
 	}
-
-	var newestName string
-	var newestPath string
-	var newestTime time.Time
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		info, err := entry.Info()
-		if err != nil {
-			continue
-		}
-		candidatePath := filepath.Join(dir, entry.Name())
-		if _, err := os.Stat(filepath.Join(candidatePath, "pappice.db")); err != nil {
-			continue
-		}
-		if newestName == "" || info.ModTime().After(newestTime) {
-			newestName = entry.Name()
-			newestPath = candidatePath
-			newestTime = info.ModTime()
-		}
-	}
-	status["latest_name"] = newestName
-	if newestName != "" {
-		status["latest_path"] = newestPath
-		status["latest_at"] = newestTime.UTC()
+	if info != nil {
+		status["latest_name"] = info.Name()
+		status["latest_path"] = filepath.Join(dir, info.Name())
+		status["latest_at"] = info.ModTime().UTC()
 	}
 	return status
 }

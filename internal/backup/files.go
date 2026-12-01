@@ -71,35 +71,6 @@ func writeManifest(path string, cfg Config, timestamp string, hasUploads bool) e
 	return os.WriteFile(path, []byte(content), 0o600)
 }
 
-func latestBackupPath(backupDir string) (string, error) {
-	if backupDir == "" {
-		return "", errors.New("backup directory is required")
-	}
-	entries, err := os.ReadDir(backupDir)
-	if err != nil {
-		return "", err
-	}
-	for index := len(entries) - 1; index >= 0; index-- {
-		entry := entries[index]
-		if !entry.IsDir() {
-			continue
-		}
-		name := entry.Name()
-		if strings.HasPrefix(name, ".") || strings.HasPrefix(name, "restore-pre-") {
-			continue
-		}
-		candidate := filepath.Join(backupDir, name)
-		err := requireRegularFile(filepath.Join(candidate, "pappice.db"))
-		if err == nil {
-			return candidate, nil
-		}
-		if !errors.Is(err, os.ErrNotExist) {
-			return "", fmt.Errorf("candidate backup %s: %w", candidate, err)
-		}
-	}
-	return "", fmt.Errorf("no backups found in %s", backupDir)
-}
-
 func availablePath(parent, name string) (string, error) {
 	for index := range 100 {
 		candidate := filepath.Join(parent, name)

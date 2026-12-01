@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"pappice/internal/backup/snapshot"
 	"pappice/internal/dblock"
 )
 
@@ -180,10 +181,20 @@ func Restore(cfg RestoreConfig) (RestoreResult, error) {
 func ResolvePath(backupDir, target string) (string, error) {
 	backupDir = strings.TrimSpace(backupDir)
 	target = strings.TrimSpace(target)
-	if target == "" || target == "latest" {
-		return latestBackupPath(backupDir)
+	if target != "" && target != "latest" {
+		return target, nil
 	}
-	return target, nil
+	if backupDir == "" {
+		return "", errors.New("backup directory is required")
+	}
+	entry, err := snapshot.Latest(backupDir)
+	if err != nil {
+		return "", err
+	}
+	if entry == nil {
+		return "", fmt.Errorf("no backups found in %s", backupDir)
+	}
+	return filepath.Join(backupDir, entry.Name()), nil
 }
 
 func normalizeConfig(cfg Config) Config {

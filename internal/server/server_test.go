@@ -646,12 +646,14 @@ func TestHealthExposesBranding(t *testing.T) {
 func TestAdminMaintenanceEndpoint(t *testing.T) {
 	backupDir := filepath.Join(t.TempDir(), "backups")
 	uploadDir := filepath.Join(t.TempDir(), "uploads")
-	latestBackup := filepath.Join(backupDir, "20260101T120000Z")
-	if err := os.MkdirAll(latestBackup, 0o755); err != nil {
-		t.Fatalf("create backup dir: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(latestBackup, "pappice.db"), []byte("backup"), 0o600); err != nil {
-		t.Fatalf("write backup db marker: %v", err)
+	for _, name := range []string{"20260101T120000Z-10", "20260101T120000Z-9", ".20260102T120000Z.tmp", "restore-pre-20260102T120000Z"} {
+		dir := filepath.Join(backupDir, name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "pappice.db"), []byte("backup"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := os.MkdirAll(filepath.Join(uploadDir, "aa"), 0o755); err != nil {
 		t.Fatalf("create upload dir: %v", err)
@@ -675,7 +677,7 @@ func TestAdminMaintenanceEndpoint(t *testing.T) {
 		!bytes.Contains(body, []byte(`"database_path"`)) ||
 		!bytes.Contains(body, []byte(`"upload_path"`)) ||
 		!bytes.Contains(body, []byte(`"path":"`+backupDir+`"`)) ||
-		!bytes.Contains(body, []byte(`"latest_name":"20260101T120000Z"`)) ||
+		!bytes.Contains(body, []byte(`"latest_name":"20260101T120000Z-10"`)) ||
 		!bytes.Contains(body, []byte(`"domain_event_retention_seconds":172800`)) ||
 		!bytes.Contains(body, []byte(`"enabled":true`)) ||
 		!bytes.Contains(body, []byte(`"public_url":"https://tracker.example.test"`)) {
