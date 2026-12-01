@@ -423,76 +423,15 @@ func pendingWebhookNotificationIDTx(tx *sql.Tx, notification WebhookNotification
 	return id, true, nil
 }
 
+const webhookNotificationColumns = `id, delivery_id, webhook_id, product_id, ticket_id, event, payload_json, status, attempts, next_attempt_at, locked_until, last_error, created_at, sent_at`
+
 func (s *Store) ClaimWebhookNotifications(limit int, leaseFor time.Duration) ([]WebhookNotification, error) {
-	if limit < 1 || limit > 50 {
-		limit = 10
-	}
-	if leaseFor <= 0 {
-		leaseFor = time.Minute
-	}
-	now := time.Now().UTC()
-	nowText := formatTime(now)
-	lockedUntil := formatTime(now.Add(leaseFor))
-
-	tx, err := s.db.Begin()
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-
-	rows, err := tx.Query(`
-		SELECT id
-		FROM webhook_notifications
-		WHERE (status = 'pending' AND next_attempt_at <= ?)
-		   OR (status = 'sending' AND locked_until IS NOT NULL AND locked_until <= ?)
-		ORDER BY created_at
-		LIMIT ?`, nowText, nowText, limit)
-	if err != nil {
-		return nil, err
-	}
-	var ids []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-
-	claimed := make([]WebhookNotification, 0, len(ids))
-	for _, id := range ids {
-		result, err := tx.Exec(`
-			UPDATE webhook_notifications
-			SET status = 'sending', attempts = attempts + 1, locked_until = ?
-			WHERE id = ?
-			  AND ((status = 'pending' AND next_attempt_at <= ?)
-			    OR (status = 'sending' AND locked_until IS NOT NULL AND locked_until <= ?))`,
-			lockedUntil, id, nowText, nowText,
-		)
-		if err != nil {
-			return nil, err
-		}
-		changed, err := result.RowsAffected()
-		if err != nil {
-			return nil, err
-		}
-		if changed == 0 {
-			continue
-		}
-		notification, err := getWebhookNotificationTx(tx, id)
-		if err != nil {
-			return nil, err
-		}
-		claimed = append(claimed, notification)
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-	return claimed, nil
+	const query = `UPDATE webhook_notifications SET status = 'sending', locked_until = ?, attempts = attempts + 1
+		WHERE id IN (SELECT id FROM webhook_notifications ` + dueNotificationsSQL + `)
+		RETURNING ` + webhookNotificationColumns
+	return claimNotifications(s.db, limit, leaseFor, query, scanWebhookNotification, func(n WebhookNotification) (time.Time, int64) {
+		return n.CreatedAt, n.ID
+	})
 }
 
 func (s *Store) MarkWebhookNotificationSent(id int64) error {
@@ -602,7 +541,7 @@ func (s *Store) ListDeliveries(productID *int64, limit int) ([]WebhookDelivery, 
 
 func getWebhookNotificationTx(tx *sql.Tx, id int64) (WebhookNotification, error) {
 	row := tx.QueryRow(`
-		SELECT id, delivery_id, webhook_id, product_id, ticket_id, event, payload_json, status, attempts, next_attempt_at, locked_until, last_error, created_at, sent_at
+		SELECT `+webhookNotificationColumns+`
 		FROM webhook_notifications
 		WHERE id = ?`, id)
 	notification, err := scanWebhookNotification(row)

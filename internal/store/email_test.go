@@ -7,6 +7,45 @@ import (
 	"time"
 )
 
+func TestClaimEmailBatch(t *testing.T) {
+	tracker := openTestStore(t, filepath.Join(t.TempDir(), "test.db"))
+	input := CreateEmailNotification{RecipientEmail: "user@example.test", Event: "email.test", Subject: "Test", BodyText: "Body"}
+	queued, err := tracker.EnqueueEmailNotifications([]CreateEmailNotification{input, input, input})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The two oldest messages share a timestamp and have the highest IDs.
+	_, err = tracker.db.Exec(`UPDATE email_notifications SET created_at = ?, attempts = 2 WHERE id > ?`,
+		formatTime(time.Now().Add(-time.Hour)), queued[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tracker.db.Exec(`UPDATE email_notifications SET sent_at = 'invalid' WHERE id = ?`, queued[1].ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tracker.ClaimEmailNotifications(2, time.Minute); err == nil {
+		t.Fatal("claimed a batch with an unreadable timestamp")
+	}
+	if _, err := tracker.db.Exec(`UPDATE email_notifications SET sent_at = NULL WHERE id = ?`, queued[1].ID); err != nil {
+		t.Fatal(err)
+	}
+	batch, err := tracker.ClaimEmailNotifications(3, time.Minute)
+	if err != nil || len(batch) != 3 {
+		t.Fatalf("claim after rollback: %v, %v", batch, err)
+	}
+	for i, want := range []EmailNotification{queued[1], queued[2], queued[0]} {
+		if batch[i].ID != want.ID || batch[i].Status != "sending" || batch[i].LockedUntil == nil {
+			t.Fatalf("claim %d = %+v, want leased ID %d", i, batch[i], want.ID)
+		}
+	}
+	if batch[0].Attempts != 2 || batch[1].Attempts != 2 || batch[2].Attempts != 0 {
+		t.Fatal("claim changed email delivery attempts")
+	}
+	if batch, err := tracker.ClaimEmailNotifications(3, time.Minute); err != nil || len(batch) != 0 {
+		t.Fatalf("claimed unexpired leases: %v, %v", batch, err)
+	}
+}
+
 func TestEmailFailureAndRetry(t *testing.T) {
 	tracker := openTestStore(t, filepath.Join(t.TempDir(), "tracker.db"))
 	user, err := tracker.CreateFirstAdmin(CreateUser{Password: "correct horse", Email: "admin@example.test"})

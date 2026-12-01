@@ -187,7 +187,7 @@ func enqueueEmailNotificationsTx(tx *sql.Tx, inputs []CreateEmailNotification, n
 				if err != nil {
 					return nil, normalizeSQLError(err)
 				}
-				updated, err := getEmailNotificationTx(tx, existingID)
+				updated, err := getEmailNotification(tx, existingID)
 				if err != nil {
 					return nil, err
 				}
@@ -251,76 +251,16 @@ func (s *Store) CheckEmailDelivery(n EmailNotification) (bool, error) {
 	return false, err
 }
 
+const emailNotificationColumns = `id, product_id, ticket_id, user_id, recipient_email, recipient_name, event, subject, body_text, body_html,
+	status, attempts, next_attempt_at, locked_until, last_error, created_at, sent_at`
+
 func (s *Store) ClaimEmailNotifications(limit int, leaseFor time.Duration) ([]EmailNotification, error) {
-	if limit < 1 || limit > 50 {
-		limit = 10
-	}
-	if leaseFor <= 0 {
-		leaseFor = time.Minute
-	}
-	now := time.Now().UTC()
-	nowText := formatTime(now)
-	lockedUntil := formatTime(now.Add(leaseFor))
-
-	tx, err := s.db.Begin()
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-
-	rows, err := tx.Query(`
-		SELECT id
-		FROM email_notifications
-		WHERE (status = 'pending' AND next_attempt_at <= ?)
-		   OR (status = 'sending' AND locked_until IS NOT NULL AND locked_until <= ?)
-		ORDER BY created_at
-		LIMIT ?`, nowText, nowText, limit)
-	if err != nil {
-		return nil, err
-	}
-	var ids []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-
-	claimed := make([]EmailNotification, 0, len(ids))
-	for _, id := range ids {
-		result, err := tx.Exec(`
-			UPDATE email_notifications
-			SET status = 'sending', locked_until = ?
-			WHERE id = ?
-			  AND ((status = 'pending' AND next_attempt_at <= ?)
-			    OR (status = 'sending' AND locked_until IS NOT NULL AND locked_until <= ?))`,
-			lockedUntil, id, nowText, nowText,
-		)
-		if err != nil {
-			return nil, err
-		}
-		changed, err := result.RowsAffected()
-		if err != nil {
-			return nil, err
-		}
-		if changed == 0 {
-			continue
-		}
-		notification, err := getEmailNotificationTx(tx, id)
-		if err != nil {
-			return nil, err
-		}
-		claimed = append(claimed, notification)
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-	return claimed, nil
+	const query = `UPDATE email_notifications SET status = 'sending', locked_until = ?
+		WHERE id IN (SELECT id FROM email_notifications ` + dueNotificationsSQL + `)
+		RETURNING ` + emailNotificationColumns
+	return claimNotifications(s.db, limit, leaseFor, query, scanEmailNotification, func(n EmailNotification) (time.Time, int64) {
+		return n.CreatedAt, n.ID
+	})
 }
 
 func (s *Store) MarkEmailSent(id int64) error {
@@ -371,16 +311,7 @@ func (s *Store) MarkEmailFailed(id int64, sendErr error, maxAttempts int) error 
 }
 
 func (s *Store) GetEmailNotification(id int64) (EmailNotification, error) {
-	row := s.db.QueryRow(`
-		SELECT id, product_id, ticket_id, user_id, recipient_email, recipient_name, event, subject, body_text, body_html,
-		       status, attempts, next_attempt_at, locked_until, last_error, created_at, sent_at
-		FROM email_notifications
-		WHERE id = ?`, id)
-	notification, err := scanEmailNotification(row)
-	if errors.Is(err, sql.ErrNoRows) {
-		return EmailNotification{}, ErrNotFound
-	}
-	return notification, err
+	return getEmailNotification(s.db, id)
 }
 
 func (s *Store) ListEmailNotificationsPage(filter EmailNotificationFilter) (EmailNotificationPage, error) {
@@ -394,8 +325,7 @@ func (s *Store) ListEmailNotificationsPage(filter EmailNotificationFilter) (Emai
 	queryArgs := append([]any{}, args...)
 	queryArgs = append(queryArgs, limit, offset)
 	rows, err := s.db.Query(`
-		SELECT id, product_id, ticket_id, user_id, recipient_email, recipient_name, event, subject, body_text, body_html,
-		       status, attempts, next_attempt_at, locked_until, last_error, created_at, sent_at
+		SELECT `+emailNotificationColumns+`
 		FROM email_notifications
 		`+where+`
 		ORDER BY created_at DESC, id DESC
@@ -501,7 +431,7 @@ func (s *Store) RetryEmailNotification(id int64, event EventContext) (EmailNotif
 	if err := requireChangedRow(result); err != nil {
 		return EmailNotification{}, err
 	}
-	notification, err := getEmailNotificationTx(tx, id)
+	notification, err := getEmailNotification(tx, id)
 	if err != nil {
 		return EmailNotification{}, err
 	}
@@ -587,10 +517,9 @@ func pendingEmailNotificationIDTx(tx *sql.Tx, notification EmailNotification) (i
 	return id, true, nil
 }
 
-func getEmailNotificationTx(tx *sql.Tx, id int64) (EmailNotification, error) {
-	row := tx.QueryRow(`
-		SELECT id, product_id, ticket_id, user_id, recipient_email, recipient_name, event, subject, body_text, body_html,
-		       status, attempts, next_attempt_at, locked_until, last_error, created_at, sent_at
+func getEmailNotification(q rowQueryer, id int64) (EmailNotification, error) {
+	row := q.QueryRow(`
+		SELECT `+emailNotificationColumns+`
 		FROM email_notifications
 		WHERE id = ?`, id)
 	notification, err := scanEmailNotification(row)
