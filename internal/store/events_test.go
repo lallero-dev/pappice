@@ -170,33 +170,29 @@ func TestApplyDomainEventProjectionIsTransactional(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create webhook: %v", err)
 	}
-	event, err := tracker.CreateDomainEvent(CreateDomainEvent{
-		Type:      "ticket.created",
-		ProductID: productID,
-		TicketID:  77,
-		Actor:     EventActorFromUser(admin),
-	})
+	ticket, err := tracker.CreateTicket(CreateTicket{ProductID: productID, Title: "Projection", ActorUserID: admin.ID})
 	if err != nil {
-		t.Fatalf("create domain event: %v", err)
+		t.Fatal(err)
 	}
+	event := mustListDomainEvents(t, tracker, 1)[0]
 	projection := DomainEventProjection{
 		Audit: &CreateAuditEvent{
 			ActorUserID: admin.ID,
 			ActorEmail:  admin.Email,
 			Action:      "ticket.created",
 			TargetType:  "ticket",
-			TargetID:    77,
-			TargetName:  "PME-77",
+			TargetID:    ticket.ID,
+			TargetName:  ticket.Key,
 			DetailsJSON: `{"kind":"test"}`,
 		},
 		EmailNotifications: []CreateEmailNotification{{
-			ProductID:      productID,
-			RecipientEmail: "staff@example.test",
-			RecipientName:  "Staff",
-			Event:          "ticket.created",
-			Subject:        "Ticket created",
-			BodyText:       "A ticket was created.",
-			SendAfter:      time.Now().UTC().Add(-time.Second),
+			ProductID: productID,
+			TicketID:  ticket.ID,
+			UserID:    admin.ID,
+			Event:     "ticket.created",
+			Subject:   "Ticket created",
+			BodyText:  "A ticket was created.",
+			SendAfter: time.Now().UTC().Add(-time.Second),
 		}},
 		WebhookNotifications: []CreateWebhookNotification{{
 			WebhookID:   hook.ID,
@@ -257,9 +253,10 @@ func TestApplyDomainEventProjectionIsTransactional(t *testing.T) {
 			TargetName:  "bad projection",
 		},
 		EmailNotifications: []CreateEmailNotification{{
-			RecipientEmail: "staff@example.test",
-			Event:          "ticket.created",
-			BodyText:       "Missing subject should fail.",
+			TicketID: ticket.ID,
+			UserID:   admin.ID,
+			Event:    "ticket.created",
+			BodyText: "Missing subject should fail.",
 		}},
 	})
 	if !errors.Is(err, ErrValidation) {

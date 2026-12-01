@@ -898,6 +898,10 @@ func scanTicket(rows scanner) (Ticket, error) {
 	return ticket, nil
 }
 
+// pm is the reader's membership in the ticket's product.
+const requesterTicketRead = `pm.user_id IS NOT NULL AND i.requester_user_id = pm.user_id`
+const staffTicketRead = `pm.user_id IS NOT NULL AND (pm.role != 'customer' OR i.requester_user_id = pm.user_id)`
+
 func ticketSummarySelect(user User, ticketID int64, filter *TicketSummaryFilter) (string, []any) {
 	role := normalizeGlobalRole(user.Role)
 	args := make([]any, 0, 24)
@@ -930,17 +934,15 @@ func ticketSummarySelect(user User, ticketID int64, filter *TicketSummaryFilter)
 		   AND NOT (` + commentByUser + `))
 	)`
 
-	conditions := []string{"1 = 1"}
-	args = append(args, user.ID, user.ID)
-	if role != "admin" {
-		ownTicket := "i.requester_user_id = ?"
-		if role == "staff" {
-			conditions = append(conditions, "pm.user_id IS NOT NULL AND (pm.role != 'customer' OR "+ownTicket+")")
-		} else {
-			conditions = append(conditions, "pm.user_id IS NOT NULL AND ("+ownTicket+")")
-		}
-		args = append(args, user.ID)
+	readCondition := requesterTicketRead
+	switch role {
+	case "admin":
+		readCondition = "1 = 1"
+	case "staff":
+		readCondition = staffTicketRead
 	}
+	conditions := []string{readCondition}
+	args = append(args, user.ID, user.ID)
 	if ticketID > 0 {
 		conditions = append(conditions, "i.id = ?")
 		args = append(args, ticketID)

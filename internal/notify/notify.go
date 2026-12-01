@@ -234,6 +234,13 @@ func (w Worker) ProcessOnce(ctx context.Context) error {
 				message.ReplyTo = local + "+" + token + "@" + domain
 			}
 		}
+		allowed, err := w.Store.CheckEmailDelivery(notification)
+		if err != nil {
+			return fmt.Errorf("check email recipient: %w", err)
+		}
+		if !allowed {
+			continue
+		}
 		if err := w.Mailer.Send(ctx, message); err != nil {
 			w.logf("send email notification %d: %v", notification.ID, err)
 			if markErr := w.Store.MarkEmailFailed(notification.ID, err, w.MaxAttempts); markErr != nil {

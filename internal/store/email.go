@@ -21,8 +21,8 @@ func (s *Store) TicketEmailRecipients(event string, ticket Ticket, actorUserID i
 		recipients[recipient.UserID] = recipient
 	}
 	addUser := func(userID int64) error {
-		recipient, err := s.emailRecipientByUserID(userID)
-		if errors.Is(err, ErrNotFound) {
+		recipient, err := emailRecipient(s.db, userID, ticket.ID)
+		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
@@ -112,15 +112,19 @@ func (s *Store) EnqueueEmailNotificationsWithEvent(inputs []CreateEmailNotificat
 func enqueueEmailNotificationsTx(tx *sql.Tx, inputs []CreateEmailNotification, now time.Time) ([]EmailNotification, error) {
 	created := make([]EmailNotification, 0, len(inputs))
 	for _, input := range inputs {
+		event := strings.TrimSpace(input.Event)
+		if strings.HasPrefix(event, "ticket.") && (input.TicketID <= 0 || input.UserID <= 0) {
+			return nil, fmt.Errorf("%w: ticket email requires a ticket and a recipient account", ErrValidation)
+		}
 		recipientEmail := input.RecipientEmail
 		recipientName := input.RecipientName
-		if input.UserID > 0 {
-			recipient, active, err := activeEmailRecipientTx(tx, input.UserID)
+		if input.UserID > 0 || input.TicketID > 0 {
+			recipient, err := emailRecipient(tx, input.UserID, input.TicketID)
+			if errors.Is(err, sql.ErrNoRows) {
+				continue
+			}
 			if err != nil {
 				return nil, err
-			}
-			if !active {
-				continue
 			}
 			recipientEmail = recipient.Email
 			recipientName = recipient.DisplayName
@@ -140,7 +144,7 @@ func enqueueEmailNotificationsTx(tx *sql.Tx, inputs []CreateEmailNotification, n
 			UserID:         input.UserID,
 			RecipientEmail: email,
 			RecipientName:  strings.TrimSpace(recipientName),
-			Event:          strings.TrimSpace(input.Event),
+			Event:          event,
 			Subject:        subject,
 			BodyText:       bodyText,
 			BodyHTML:       strings.TrimSpace(input.BodyHTML),
@@ -210,18 +214,39 @@ func enqueueEmailNotificationsTx(tx *sql.Tx, inputs []CreateEmailNotification, n
 	return created, nil
 }
 
-func activeEmailRecipientTx(tx *sql.Tx, userID int64) (EmailRecipient, bool, error) {
-	recipient, err := scanEmailRecipient(tx.QueryRow(`
-		SELECT id, display_name, email, role
-		FROM users
-		WHERE id = ? AND disabled = 0`, userID))
-	if errors.Is(err, sql.ErrNoRows) {
-		return EmailRecipient{}, false, nil
+func emailRecipient(q rowQueryer, userID, ticketID int64) (EmailRecipient, error) {
+	if ticketID == 0 {
+		return scanEmailRecipient(q.QueryRow(`
+			SELECT id, display_name, email, role FROM users
+			WHERE id = ? AND disabled = 0`, userID))
 	}
-	if err != nil {
-		return EmailRecipient{}, false, err
+	return scanEmailRecipient(q.QueryRow(`
+		SELECT u.id, u.display_name, u.email, u.role
+		FROM tickets i JOIN users u ON u.id = ?
+		LEFT JOIN product_members pm ON pm.product_id = i.product_id AND pm.user_id = u.id
+		WHERE i.id = ? AND u.disabled = 0 AND CASE u.role
+			WHEN 'admin' THEN 1
+			WHEN 'staff' THEN `+staffTicketRead+`
+			ELSE `+requesterTicketRead+` END`, userID, ticketID))
+}
+
+// CheckEmailDelivery discards ticket mail whose recipient can no longer read
+// the ticket at the queued address. Account and test mail have no ticket.
+func (s *Store) CheckEmailDelivery(n EmailNotification) (bool, error) {
+	if n.TicketID == 0 && !strings.HasPrefix(n.Event, "ticket.") {
+		return true, nil
 	}
-	return recipient, true, nil
+	if n.TicketID > 0 {
+		recipient, err := emailRecipient(s.db, n.UserID, n.TicketID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return false, err
+		}
+		if err == nil && recipient.Email == n.RecipientEmail {
+			return true, nil
+		}
+	}
+	_, err := s.db.Exec(`DELETE FROM email_notifications WHERE id = ? AND status = 'sending'`, n.ID)
+	return false, err
 }
 
 func (s *Store) ClaimEmailNotifications(limit int, leaseFor time.Duration) ([]EmailNotification, error) {
@@ -511,21 +536,6 @@ func (s *Store) productManagerEmailRecipients(productID int64) ([]EmailRecipient
 		recipients = append(recipients, recipient)
 	}
 	return recipients, rows.Err()
-}
-
-func (s *Store) emailRecipientByUserID(userID int64) (EmailRecipient, error) {
-	if userID == 0 {
-		return EmailRecipient{}, ErrNotFound
-	}
-	row := s.db.QueryRow(`
-		SELECT id, display_name, email, role
-		FROM users
-		WHERE id = ? AND disabled = 0 AND trim(email) <> ''`, userID)
-	recipient, err := scanEmailRecipient(row)
-	if errors.Is(err, sql.ErrNoRows) {
-		return EmailRecipient{}, ErrNotFound
-	}
-	return recipient, err
 }
 
 func scanEmailRecipient(rows scanner) (EmailRecipient, error) {

@@ -17,7 +17,7 @@ func TestEmailFailureAndRetry(t *testing.T) {
 		UserID:         user.ID,
 		RecipientEmail: user.Email,
 		RecipientName:  user.DisplayName,
-		Event:          "ticket.updated",
+		Event:          "email.test",
 		Subject:        "Updated",
 		BodyText:       "Body",
 	}})
@@ -44,6 +44,37 @@ func TestEmailFailureAndRetry(t *testing.T) {
 	}
 	if retried.Status != "pending" || retried.Attempts != 0 || retried.LastError != "" {
 		t.Fatalf("retried email = %#v", retried)
+	}
+}
+
+func TestTicketEmailRequiresTicket(t *testing.T) {
+	tracker := openTestStore(t, filepath.Join(t.TempDir(), "tracker.db"))
+	admin, err := tracker.CreateFirstAdmin(CreateUser{Email: "admin@example.test", Password: "correct horse"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := CreateEmailNotification{UserID: admin.ID, Event: "ticket.updated", Subject: "Updated", BodyText: "Body"}
+	if _, err := tracker.EnqueueEmailNotifications([]CreateEmailNotification{input}); !errors.Is(err, ErrValidation) {
+		t.Fatalf("enqueue without ticket: got %v, want ErrValidation", err)
+	}
+	// Older queues could contain a ticket event without a ticket ID.
+	input.Event = "email.test"
+	queued, err := tracker.EnqueueEmailNotifications([]CreateEmailNotification{input})
+	if err != nil || len(queued) != 1 {
+		t.Fatalf("enqueue test email: %v, %v", queued, err)
+	}
+	if _, err := tracker.db.Exec(`UPDATE email_notifications SET event = 'ticket.updated' WHERE id = ?`, queued[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := tracker.ClaimEmailNotifications(1, time.Minute)
+	if err != nil || len(claimed) != 1 {
+		t.Fatalf("claim: %v, %v", claimed, err)
+	}
+	if deliver, err := tracker.CheckEmailDelivery(claimed[0]); err != nil || deliver {
+		t.Fatalf("delivery without ticket: %t, %v", deliver, err)
+	}
+	if _, err := tracker.GetEmailNotification(claimed[0].ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("discarded notification: got %v, want ErrNotFound", err)
 	}
 }
 
@@ -211,6 +242,7 @@ func TestEmailRecipientsAndOutbox(t *testing.T) {
 		RecipientEmail: assignee.Email,
 		Event:          "ticket.updated",
 		Subject:        "Ignored",
+		TicketID:       ticket.ID,
 		BodyText:       "Disabled account",
 	}})
 	if err != nil || len(queued) != 0 {

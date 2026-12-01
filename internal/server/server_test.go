@@ -838,7 +838,7 @@ func TestRegisteredCustomerTicketFlow(t *testing.T) {
 	resp, body = doJSON(t, client, http.MethodPost, server.URL+"/api/tickets", map[string]any{
 		"product_id":  productID,
 		"title":       "Intruder ticket",
-		"description": "Another customer ticket",
+		"description": "Something is wrong",
 	}, intruderCookie, intruderCSRF, server.URL)
 	requireStatus(t, resp, body, http.StatusCreated)
 
@@ -914,10 +914,16 @@ func TestRegisteredCustomerTicketFlow(t *testing.T) {
 	if bytes.Contains(body, []byte("Something is wrong")) || bytes.Contains(body, []byte("Public staff reply")) {
 		t.Fatalf("ticket summary leaked conversation content: %s", body)
 	}
-	resp, body = doJSON(t, client, http.MethodGet, server.URL+"/api/tickets?q=Something%20is%20wrong", nil, customerCookie, "", "")
-	requireStatus(t, resp, body, http.StatusOK)
-	if !bytes.Contains(body, []byte("Need help")) {
-		t.Fatalf("ticket description search did not match summary: %s", body)
+	for _, path := range []string{"/api/tickets", "/api/products/" + itoa(productID) + "/tickets"} {
+		resp, body = doJSON(t, client, http.MethodGet, server.URL+path+"?q=Something%20is%20wrong", nil, customerCookie, "", "")
+		requireStatus(t, resp, body, http.StatusOK)
+		var result ticketListResult
+		if err := json.Unmarshal(body, &result); err != nil {
+			t.Fatal(err)
+		}
+		if len(result.Tickets) != 1 || result.Tickets[0].ID != created.ID || result.Counts["all"] != 1 {
+			t.Fatalf("%s: wrong customer search results: %s", path, body)
+		}
 	}
 	resp, body = doJSON(t, client, http.MethodGet, server.URL+"/api/tickets?q=Public%20staff%20reply", nil, customerCookie, "", "")
 	requireStatus(t, resp, body, http.StatusOK)

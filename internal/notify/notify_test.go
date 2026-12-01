@@ -30,6 +30,9 @@ func TestWorkerReplyAddress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := tracker.UpsertProductMember(products[0].ID, store.UpsertProductMember{UserID: staff.ID, Role: "staff"}); err != nil {
+		t.Fatal(err)
+	}
 	ticket, err := tracker.CreateTicket(store.CreateTicket{ProductID: products[0].ID, Title: "Email", ActorUserID: requester.ID})
 	if err != nil {
 		t.Fatal(err)
@@ -76,6 +79,74 @@ func TestWorkerReplyAddress(t *testing.T) {
 	}
 }
 
+func TestWorkerRechecksTicketAccess(t *testing.T) {
+	tracker, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tracker.Close()
+	admin, err := tracker.CreateFirstAdmin(store.CreateUser{Email: "admin@example.test", Password: "correct horse"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	products, err := tracker.ListProducts(admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	productID := products[0].ID
+	member := func(role string) store.User {
+		t.Helper()
+		u, err := tracker.CreateUser(store.CreateUser{Email: role + "@example.test", Password: "correct horse", Role: role})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tracker.UpsertProductMember(productID, store.UpsertProductMember{UserID: u.ID, Role: role}); err != nil {
+			t.Fatal(err)
+		}
+		return u
+	}
+	requester, assignee := member("customer"), member("staff")
+	ticket, err := tracker.CreateTicket(store.CreateTicket{
+		ProductID: productID, Title: "Support", ActorUserID: admin.ID,
+		RequesterUserID: requester.ID, AssigneeUserID: assignee.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var inputs []store.CreateEmailNotification
+	for _, u := range []store.User{requester, assignee, admin} {
+		inputs = append(inputs, store.CreateEmailNotification{
+			UserID: u.ID, TicketID: ticket.ID, Event: "ticket.commented", Subject: "Reply", BodyText: "Public reply",
+		})
+	}
+	queued, err := tracker.EnqueueEmailNotifications(inputs)
+	if err != nil || len(queued) != 3 {
+		t.Fatalf("queued %d messages before revoke: %v", len(queued), err)
+	}
+	if err := tracker.DeleteProductMember(productID, requester.ID, store.EventContext{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tracker.UpsertProductMember(productID, store.UpsertProductMember{UserID: assignee.ID, Role: "customer"}); err != nil {
+		t.Fatal(err)
+	}
+	if newMail, err := tracker.EnqueueEmailNotifications(inputs[:2]); err != nil || len(newMail) != 0 {
+		t.Fatalf("queued %d messages after revoke: %v", len(newMail), err)
+	}
+	mailer := &fakeMailer{}
+	worker := Worker{Store: tracker, Mailer: mailer}
+	if err := worker.ProcessOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(mailer.messages) != 1 || mailer.messages[0].To != admin.Email {
+		t.Fatalf("delivered messages: %#v", mailer.messages)
+	}
+	for _, n := range queued[:2] {
+		if _, err := tracker.GetEmailNotification(n.ID); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("revoked notification %d still in outbox: %v", n.ID, err)
+		}
+	}
+}
+
 type fakeMailer struct {
 	messages []Message
 	err      error
@@ -114,7 +185,7 @@ func TestWorkerProcessesEmail(t *testing.T) {
 			}
 			queued, err := tracker.EnqueueEmailNotifications([]store.CreateEmailNotification{{
 				UserID: user.ID, RecipientEmail: user.Email, RecipientName: user.DisplayName,
-				Event: "ticket.created", Subject: "Subject", BodyText: "Body",
+				Event: "email.test", Subject: "Subject", BodyText: "Body",
 			}})
 			if err != nil {
 				t.Fatal(err)
