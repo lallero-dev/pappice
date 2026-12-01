@@ -197,11 +197,7 @@ export async function loadTickets({ renderDetail = true, resetPage = false, offs
     hasMore: Boolean(payload.has_more)
   };
   renderTicketsUnreadBadge(Number(payload.unread_total || 0));
-  const previousSelectedId = state.selectedId;
-  if (state.selectedId && !state.selectedTicket) {
-    setSelectedTicket(null, { updateRoute: false });
-  }
-  if (renderDetail || state.selectedId !== previousSelectedId) {
+  if (renderDetail) {
     renderTicketsView();
   } else {
     renderCounts();
@@ -247,26 +243,25 @@ function canRefreshTicketsInBackground() {
 async function refreshTicketsInBackground() {
   if (!canRefreshTicketsInBackground() || ticketRefreshInFlight) return;
   ticketRefreshInFlight = true;
-  const selectedId = state.selectedId;
-  const previousConversationRevision = ticketConversationRevision(selectedTicket());
+  const selectedId = state.selectedTicket?.id;
+  const previousConversationRevision = ticketConversationRevision(state.selectedTicket);
   try {
     const refreshedList = await loadTickets({ renderDetail: false });
     if (!canRefreshTicketsInBackground() || refreshedList?.stale) return;
-    if (selectedId && state.selectedId === selectedId) {
-      await refreshSelectedTicket(selectedId, previousConversationRevision);
+    if (selectedId && state.selectedTicket?.id === selectedId) {
+      await refreshSelectedTicket(state.selectedTicket, previousConversationRevision);
     }
   } finally {
     ticketRefreshInFlight = false;
   }
 }
 
-async function refreshSelectedTicket(ticketId, previousConversationRevision) {
-  const previous = selectedTicket();
+async function refreshSelectedTicket(previous, previousConversationRevision) {
   let updated;
   try {
-    updated = await request(`/api/tickets/${ticketId}`);
+    updated = await request(`/api/tickets/${previous.id}`);
   } catch (error) {
-    if (error?.status === 404 && selectedTicket() === previous && state.selectedId === ticketId) {
+    if (error?.status === 404 && state.selectedTicket === previous) {
       setSelectedTicket(null, { updateRoute: false });
       await loadTickets();
       app.syncRoute({ replace: true });
@@ -274,12 +269,12 @@ async function refreshSelectedTicket(ticketId, previousConversationRevision) {
     }
     throw error;
   }
-  if (selectedTicket() !== previous || state.selectedId !== ticketId || state.view !== "tickets") return;
+  if (state.selectedTicket !== previous || state.view !== "tickets") return;
   applySelectedTicketUpdate(updated, previousConversationRevision);
 }
 
 function applySelectedTicketUpdate(updated, previousConversationRevision) {
-  if (!updated?.id || state.selectedId !== updated.id || state.view !== "tickets") return;
+  if (!updated?.id || state.selectedTicket?.id !== updated.id || state.view !== "tickets") return;
   replaceTicket(updated);
   if (ticketConversationRevision(updated) === previousConversationRevision) return;
   if (replaceTicketConversation(updated)) {
@@ -554,7 +549,7 @@ function renderTicketList() {
     const row = document.createElement("button");
     row.type = "button";
     row.className = "ticket-row";
-    row.classList.toggle("active", ticket.id === state.selectedId);
+    row.classList.toggle("active", ticket.id === state.selectedTicket?.id);
     row.classList.toggle("unread", Boolean(ticket.has_unread));
     row.addEventListener("click", () => toggleTicketSelection(ticket).catch(showError));
     const product = ticketProductParts(ticket);
@@ -580,7 +575,7 @@ function renderTicketList() {
 }
 
 function ticketsForList() {
-  const selected = selectedTicket();
+  const selected = state.selectedTicket;
   if (!selected || state.tickets.some((ticket) => ticket.id === selected.id)) return state.tickets;
   return [selected, ...state.tickets];
 }
@@ -613,7 +608,7 @@ function ticketPagination() {
 }
 
 async function toggleTicketSelection(summary) {
-  if (state.selectedId === summary.id) {
+  if (state.selectedTicket?.id === summary.id) {
     closeSelectedTicket();
     return;
   }
@@ -680,7 +675,7 @@ function ticketProductLabel(ticket) {
 
 function renderTicketDetail() {
   if (!els.ticketDetailPane) return;
-  const ticket = selectedTicket();
+  const ticket = state.selectedTicket;
   els.ticketDetailPane.replaceChildren();
   if (!ticket) {
     state.renderedTicketDetailId = null;
@@ -716,7 +711,7 @@ function renderTicketDetail() {
 async function markTicketRead(ticket) {
   if (!ticket?.id || !ticket.has_unread) return;
   const updated = await request(`/api/tickets/${ticket.id}/read`, { method: "POST" });
-  if (selectedTicket() === ticket) applySelectedTicketUpdate(updated, ticketConversationRevision(ticket));
+  if (state.selectedTicket === ticket) applySelectedTicketUpdate(updated, ticketConversationRevision(ticket));
   await loadTickets({ renderDetail: false });
 }
 
@@ -813,7 +808,7 @@ function ticketSidePanel(ticket, editable) {
 }
 
 function openTicketInfoSheet(ticket) {
-  const current = selectedTicket() || ticket;
+  const current = state.selectedTicket || ticket;
   if (!current) return;
   const editable = canEditTicket(current);
   const content = el("div", { className: "ticket-info-sheet" }, [
@@ -1188,7 +1183,7 @@ function bindTicketAutosave(form, ticket) {
   const controls = Array.from(form.querySelectorAll("[name='title'], [name='priority'], [name='assignee_user_id']"));
   const enqueueSave = (patchForTicket, statusControl = null) => {
     saveQueue = saveQueue.then(async () => {
-      const latest = selectedTicket();
+      const latest = state.selectedTicket;
       if (latest?.id === currentTicket.id) currentTicket = latest;
       const patch = patchForTicket(currentTicket);
       if (Object.keys(patch).length === 0) return;
@@ -1223,7 +1218,7 @@ function bindTicketAutosave(form, ticket) {
   }
   const statusControl = form.querySelector("[name='status']");
   statusControl?.addEventListener("change", async () => {
-    const latest = selectedTicket();
+    const latest = state.selectedTicket;
     if (latest?.id === currentTicket.id) currentTicket = latest;
     const target = statusControl.value;
     if (target === currentTicket.status) return;
@@ -1257,7 +1252,7 @@ function replaceTicket(updated) {
     }
     return summary;
   });
-  if (state.selectedId === updated.id) {
+  if (state.selectedTicket?.id === updated.id) {
     state.selectedTicket = updated;
     for (const root of [els.ticketDetailPane, els.modalHost?.form]) {
       for (const control of root?.querySelectorAll("[name='status']") || []) {
@@ -1388,7 +1383,7 @@ async function sendTicketComment(ticket, composer) {
   });
   if (commentDraft(ticket) === draft) clearCommentDraft(ticket);
   replaceTicket(updated);
-  if (state.selectedId === ticket.id) renderTicketsView();
+  if (state.selectedTicket?.id === ticket.id) renderTicketsView();
   await loadTickets({ renderDetail: false }).catch(showError);
 }
 
@@ -1606,7 +1601,7 @@ function conversationTimestamp(value) {
 }
 
 function firstUnreadMessageIndex(ticket, messages) {
-  const selectedBoundary = state.selectedId === ticket.id ? state.selectedUnreadBoundary : null;
+  const selectedBoundary = state.selectedTicket?.id === ticket.id ? state.selectedUnreadBoundary : null;
   if (!ticket.has_unread && selectedBoundary === null) return -1;
   const lastRead = timestampValue(selectedBoundary ?? ticket.last_read_at);
   return messages.findIndex((message) => {
@@ -1758,13 +1753,8 @@ export function closeSelectedTicket() {
   renderTicketsView();
 }
 
-export function selectedTicket() {
-  return state.selectedTicket?.id === state.selectedId ? state.selectedTicket : null;
-}
-
 export function setSelectedTicket(ticket, { updateRoute = true } = {}) {
-  const previousId = state.selectedId;
-  state.selectedId = ticket?.id || null;
+  const previousId = state.selectedTicket?.id;
   state.selectedTicket = ticket || null;
   if (!ticket || ticket.id !== previousId) {
     state.selectedUnreadBoundary = ticket?.has_unread ? ticket.last_read_at || "" : null;
@@ -1774,7 +1764,7 @@ export function setSelectedTicket(ticket, { updateRoute = true } = {}) {
 }
 
 export function syncTicketMobileState() {
-  const open = state.view === "tickets" && Boolean(state.selectedId);
+  const open = state.view === "tickets" && Boolean(state.selectedTicket);
   els.ticketView?.classList.toggle("has-selected-ticket", open);
   document.body.classList.toggle("ticket-detail-open", open);
 }

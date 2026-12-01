@@ -43,7 +43,6 @@ import {
   renderAssigneeFilter,
   renderProductFilter,
   resetTickets,
-  selectedTicket,
   setSelectedTicket,
   startTicketRefreshLoop,
   syncTicketMobileState,
@@ -178,14 +177,13 @@ function syncRoute({ replace = false } = {}) {
 }
 
 function routeForState() {
-  const ticket = selectedTicket();
   return {
     view: state.view,
     adminSection: state.adminSection,
     productMode: state.productMode,
     productId: state.productDetailId,
     productSection: state.productSection,
-    ticketKey: state.view === "tickets" ? ticket?.key || "" : ""
+    ticketKey: state.view === "tickets" ? state.selectedTicket?.key || "" : ""
   };
 }
 
@@ -517,7 +515,7 @@ function handleGlobalKeydown(event) {
     closeTicketPopovers();
     return;
   }
-  if (state.view !== "tickets" || !state.selectedId || els.appView.hidden) return;
+  if (state.view !== "tickets" || !state.selectedTicket || els.appView.hidden) return;
   event.preventDefault();
   closeSelectedTicket();
 }

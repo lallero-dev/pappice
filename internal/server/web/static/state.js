@@ -61,7 +61,6 @@ export const state = {
   productMode: "index",
   productDetailId: null,
   ticketProductId: null,
-  selectedId: null,
   selectedTicket: null,
   selectedUnreadBoundary: null,
   renderedTicketDetailId: null,

@@ -6,7 +6,7 @@ export async function verifyTicketUpdates(cdp, productID) {
     const { request } = await import("/static/api.js");
     const { platform } = await import("/static/platform.js");
     const { state } = await import("/static/state.js");
-    const { applyTicketRouteSelection, loadTickets, selectedTicket, setSelectedTicket,
+    const { applyTicketRouteSelection, loadTickets, setSelectedTicket,
       startTicketRefreshLoop, stopTicketRefreshLoop } = await import("/static/tickets.js");
     const originalFetch = platform.fetch;
     const failures = [];
@@ -30,7 +30,7 @@ export async function verifyTicketUpdates(cdp, productID) {
       await applyTicketRouteSelection("");
       releaseResponse();
       await opening;
-      if (selectedTicket()) failures.push("A delayed selection reopened a ticket after leaving its route");
+      if (state.selectedTicket) failures.push("A delayed selection reopened a ticket after leaving its route");
       platform.fetch = originalFetch;
 
       for (const phase of ["refresh", "read"]) {
@@ -49,7 +49,7 @@ export async function verifyTicketUpdates(cdp, productID) {
           return response;
         };
         if (phase === "read") {
-          setSelectedTicket({ ...selectedTicket(), has_unread: true }, { updateRoute: false });
+          setSelectedTicket({ ...state.selectedTicket, has_unread: true }, { updateRoute: false });
           await loadTickets();
         } else {
           startTicketRefreshLoop({ immediate: true });
@@ -61,11 +61,11 @@ export async function verifyTicketUpdates(cdp, productID) {
         setValue(detail.querySelector("[name='body']"), reply);
         detail.querySelector("[data-comment-send]").click();
         await submitModal("Send this reply?");
-        await waitFor(() => selectedTicket()?.comments?.some((comment) => comment.body === reply), "saved reply");
+        await waitFor(() => state.selectedTicket?.comments?.some((comment) => comment.body === reply), "saved reply");
         releaseResponse();
         await waitFor(() => resumed, "delayed response resumed");
         await new Promise((resolve) => setTimeout(resolve, 0));
-        if (!selectedTicket()?.comments?.some((comment) => comment.body === reply) || !detail.textContent.includes(reply)) {
+        if (!state.selectedTicket?.comments?.some((comment) => comment.body === reply) || !detail.textContent.includes(reply)) {
           failures.push(`A delayed ${phase} response overwrote the saved reply`);
         }
         platform.fetch = originalFetch;
@@ -75,11 +75,11 @@ export async function verifyTicketUpdates(cdp, productID) {
       await applyTicketRouteSelection(ticket.key);
       await request(path, { method: "PATCH", body: JSON.stringify({ priority: "urgent" }) });
       startTicketRefreshLoop({ immediate: true });
-      await waitFor(() => selectedTicket()?.priority === "urgent", "remote priority update");
+      await waitFor(() => state.selectedTicket?.priority === "urgent", "remote priority update");
       stopTicketRefreshLoop();
       const assignee = document.querySelector("#ticketDetailPane [name='assignee_user_id']");
       setValue(assignee, String(state.user.id));
-      await waitFor(() => selectedTicket()?.assignee_user_id === state.user.id, "assignee autosave");
+      await waitFor(() => state.selectedTicket?.assignee_user_id === state.user.id, "assignee autosave");
       const saved = await request(path);
       if (saved.priority !== "urgent") failures.push("Editing the assignee reverted a remote priority change");
       if (failures.length) throw new Error(failures.join("\n"));
