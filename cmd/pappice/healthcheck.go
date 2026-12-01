@@ -70,7 +70,7 @@ func parseHealthcheckConfig(args []string, output io.Writer) (app.Config, int, b
 		fmt.Fprintf(output, "load .env: %v\n", err)
 		return cfg, 1, false
 	}
-	applyEnv(&cfg, visitedFlags(fs))
+	applyEnv(fs)
 	return cfg, 0, true
 }
 

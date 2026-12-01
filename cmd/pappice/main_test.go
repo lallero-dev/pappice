@@ -16,47 +16,29 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	"pappice/internal/app"
 	"pappice/internal/store"
 )
 
-func TestEnvHelpers(t *testing.T) {
-	t.Setenv("PAPPICE_TEST_VALUE", "configured")
-	t.Setenv("PAPPICE_TEST_TRUE", "yes")
-	t.Setenv("PAPPICE_TEST_FALSE", "off")
-	t.Setenv("PAPPICE_TEST_INT", "42")
-	t.Setenv("PAPPICE_TEST_BAD_INT", "nope")
-	t.Setenv("PAPPICE_TEST_DURATION", "1500ms")
-	t.Setenv("PAPPICE_TEST_BAD_DURATION", "later")
-
-	if got := envOr("PAPPICE_TEST_VALUE", "fallback"); got != "configured" {
-		t.Fatalf("envOr configured = %q", got)
+func TestRuntimeEnvValueFormats(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("PAPPICE_SMTP_PASSWORD", " secret ")
+	t.Setenv("PAPPICE_TRUST_PROXY_HEADERS", " YES ")
+	t.Setenv("PAPPICE_EMAIL_NOTIFICATIONS", "off")
+	t.Setenv("PAPPICE_SMTP_PORT", " 0080 ")
+	t.Setenv("PAPPICE_MAX_UPLOAD_SIZE", "01234567890")
+	t.Setenv("PAPPICE_NOTIFICATION_DELAY", " 1500ms ")
+	t.Setenv("PAPPICE_MAX_UPLOAD_FILES", "bad")
+	t.Setenv("PAPPICE_SESSION_TTL", "bad")
+	cfg, code, ok := parseRuntimeConfig("pappice serve", nil, io.Discard)
+	if !ok || code != 0 {
+		t.Fatalf("parse config: ok=%v code=%d", ok, code)
 	}
-	if got := envOr("PAPPICE_TEST_MISSING", "fallback"); got != "fallback" {
-		t.Fatalf("envOr fallback = %q", got)
-	}
-	if !envBool("PAPPICE_TEST_TRUE") || envBool("PAPPICE_TEST_FALSE") || envBool("PAPPICE_TEST_MISSING") {
-		t.Fatal("envBool returned unexpected values")
-	}
-	if got := envInt("PAPPICE_TEST_INT", 7); got != 42 {
-		t.Fatalf("envInt parsed = %d", got)
-	}
-	if got := envInt("PAPPICE_TEST_BAD_INT", 7); got != 7 {
-		t.Fatalf("envInt bad fallback = %d", got)
-	}
-	if got := envInt("PAPPICE_TEST_MISSING", 9); got != 9 {
-		t.Fatalf("envInt missing fallback = %d", got)
-	}
-	if got := envInt64("PAPPICE_TEST_INT", 7); got != 42 {
-		t.Fatalf("envInt64 parsed = %d", got)
-	}
-	if got := envDuration("PAPPICE_TEST_DURATION", time.Second); got != 1500*time.Millisecond {
-		t.Fatalf("envDuration parsed = %s", got)
-	}
-	if got := envDuration("PAPPICE_TEST_BAD_DURATION", time.Second); got != time.Second {
-		t.Fatalf("envDuration bad fallback = %s", got)
-	}
-	if got := envDuration("PAPPICE_TEST_MISSING_DURATION", 2*time.Second); got != 2*time.Second {
-		t.Fatalf("envDuration missing fallback = %s", got)
+	defaults := app.DefaultConfig()
+	if cfg.SMTPPassword != " secret " || !cfg.TrustProxyHeaders || cfg.EmailNotifications ||
+		cfg.SMTPPort != 80 || cfg.MaxUploadSize != 1234567890 || cfg.NotificationDelay != 1500*time.Millisecond ||
+		cfg.MaxUploadFiles != defaults.MaxUploadFiles || cfg.SessionTTL != defaults.SessionTTL {
+		t.Fatal("unexpected environment values")
 	}
 }
 

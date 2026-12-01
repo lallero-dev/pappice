@@ -5,6 +5,9 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
+	"strconv"
+	"strings"
 
 	"pappice/internal/app"
 )
@@ -27,7 +30,7 @@ func parseRuntimeConfig(name string, args []string, output io.Writer) (app.Confi
 		fmt.Fprintf(output, "load .env: %v\n", err)
 		return cfg, 1, false
 	}
-	applyEnv(&cfg, visitedFlags(fs))
+	applyEnv(fs)
 	return cfg, 0, true
 }
 
@@ -79,127 +82,40 @@ func newConfigFlagSet(name string, cfg *app.Config, output io.Writer) *flag.Flag
 	return fs
 }
 
-func visitedFlags(fs *flag.FlagSet) map[string]bool {
-	visited := map[string]bool{}
-	fs.Visit(func(item *flag.Flag) {
-		visited[item.Name] = true
+// Explicit flags take precedence over their PAPPICE_* environment variables.
+func applyEnv(fs *flag.FlagSet) {
+	explicit := make(map[string]bool)
+	fs.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
+	fs.VisitAll(func(f *flag.Flag) {
+		key := "PAPPICE_" + strings.ToUpper(strings.ReplaceAll(f.Name, "-", "_"))
+		value := os.Getenv(key)
+		if explicit[f.Name] || value == "" {
+			return
+		}
+		switch f.Value.(flag.Getter).Get().(type) {
+		case string:
+			// Preserve whitespace in passwords and other strings.
+		case bool:
+			switch strings.ToLower(strings.TrimSpace(value)) {
+			case "":
+				return
+			case "1", "true", "yes", "on":
+				value = "true"
+			default:
+				value = "false"
+			}
+		case int, int64:
+			// Environment integers are decimal, including those with leading zeroes.
+			n, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
+			if err != nil {
+				return
+			}
+			value = strconv.FormatInt(n, 10)
+		default:
+			value = strings.TrimSpace(value)
+		}
+		if err := f.Value.Set(value); err != nil {
+			_ = f.Value.Set(f.DefValue)
+		}
 	})
-	return visited
-}
-
-func applyEnv(cfg *app.Config, flags map[string]bool) {
-	if !flags["addr"] {
-		cfg.Addr = envOr("PAPPICE_ADDR", cfg.Addr)
-	}
-	if !flags["debug-addr"] {
-		cfg.DebugAddr = envOr("PAPPICE_DEBUG_ADDR", cfg.DebugAddr)
-	}
-	if !flags["db"] {
-		cfg.DBPath = envOr("PAPPICE_DB", cfg.DBPath)
-	}
-	if !flags["tls-cert"] {
-		cfg.TLSCert = envOr("PAPPICE_TLS_CERT", cfg.TLSCert)
-	}
-	if !flags["tls-key"] {
-		cfg.TLSKey = envOr("PAPPICE_TLS_KEY", cfg.TLSKey)
-	}
-	if !flags["trust-proxy-headers"] {
-		cfg.TrustProxyHeaders = envBoolOr("PAPPICE_TRUST_PROXY_HEADERS", cfg.TrustProxyHeaders)
-	}
-	if !flags["allow-insecure-webhooks"] {
-		cfg.AllowInsecureWebhooks = envBoolOr("PAPPICE_ALLOW_INSECURE_WEBHOOKS", cfg.AllowInsecureWebhooks)
-	}
-	if !flags["allow-private-webhooks"] {
-		cfg.AllowPrivateWebhooks = envBoolOr("PAPPICE_ALLOW_PRIVATE_WEBHOOKS", cfg.AllowPrivateWebhooks)
-	}
-	if !flags["public-url"] {
-		cfg.PublicURL = envOr("PAPPICE_PUBLIC_URL", cfg.PublicURL)
-	}
-	if !flags["brand-name"] {
-		cfg.BrandName = envOr("PAPPICE_BRAND_NAME", cfg.BrandName)
-	}
-	if !flags["brand-subtitle"] {
-		cfg.BrandSubtitle = envOr("PAPPICE_BRAND_SUBTITLE", cfg.BrandSubtitle)
-	}
-	if !flags["brand-mark"] {
-		cfg.BrandMark = envOr("PAPPICE_BRAND_MARK", cfg.BrandMark)
-	}
-	if !flags["brand-color"] {
-		cfg.BrandColor = envOr("PAPPICE_BRAND_COLOR", cfg.BrandColor)
-	}
-	if !flags["domain-event-retention"] {
-		cfg.DomainEventRetention = envDuration("PAPPICE_DOMAIN_EVENT_RETENTION", cfg.DomainEventRetention)
-	}
-	if !flags["email-notifications"] {
-		cfg.EmailNotifications = envBoolOr("PAPPICE_EMAIL_NOTIFICATIONS", cfg.EmailNotifications)
-	}
-	if !flags["smtp-host"] {
-		cfg.SMTPHost = envOr("PAPPICE_SMTP_HOST", cfg.SMTPHost)
-	}
-	if !flags["smtp-port"] {
-		cfg.SMTPPort = envInt("PAPPICE_SMTP_PORT", cfg.SMTPPort)
-	}
-	if !flags["smtp-user"] {
-		cfg.SMTPUser = envOr("PAPPICE_SMTP_USER", cfg.SMTPUser)
-	}
-	if !flags["smtp-password"] {
-		cfg.SMTPPassword = envOr("PAPPICE_SMTP_PASSWORD", cfg.SMTPPassword)
-	}
-	if !flags["smtp-from"] {
-		cfg.SMTPFrom = envOr("PAPPICE_SMTP_FROM", cfg.SMTPFrom)
-	}
-	if !flags["smtp-tls-mode"] {
-		cfg.SMTPTLSMode = envOr("PAPPICE_SMTP_TLS_MODE", cfg.SMTPTLSMode)
-	}
-	if !flags["notification-delay"] {
-		cfg.NotificationDelay = envDuration("PAPPICE_NOTIFICATION_DELAY", cfg.NotificationDelay)
-	}
-	if !flags["imap-addr"] {
-		cfg.IMAP.Address = envOr("PAPPICE_IMAP_ADDR", cfg.IMAP.Address)
-	}
-	if !flags["imap-user"] {
-		cfg.IMAP.Username = envOr("PAPPICE_IMAP_USER", cfg.IMAP.Username)
-	}
-	if !flags["imap-password"] {
-		cfg.IMAP.Password = envOr("PAPPICE_IMAP_PASSWORD", cfg.IMAP.Password)
-	}
-	if !flags["imap-mailbox"] {
-		cfg.IMAP.Mailbox = envOr("PAPPICE_IMAP_MAILBOX", cfg.IMAP.Mailbox)
-	}
-	if !flags["email-reply-address"] {
-		cfg.IMAP.ReplyAddress = envOr("PAPPICE_EMAIL_REPLY_ADDRESS", cfg.IMAP.ReplyAddress)
-	}
-	if !flags["imap-authserv-id"] {
-		cfg.IMAP.AuthservID = envOr("PAPPICE_IMAP_AUTHSERV_ID", cfg.IMAP.AuthservID)
-	}
-	if !flags["session-ttl"] {
-		cfg.SessionTTL = envDuration("PAPPICE_SESSION_TTL", cfg.SessionTTL)
-	}
-	if !flags["upload-dir"] {
-		cfg.UploadDir = envOr("PAPPICE_UPLOAD_DIR", cfg.UploadDir)
-	}
-	if !flags["backup-dir"] {
-		cfg.BackupDir = envOr("PAPPICE_BACKUP_DIR", cfg.BackupDir)
-	}
-	if !flags["max-upload-size"] {
-		cfg.MaxUploadSize = envInt64("PAPPICE_MAX_UPLOAD_SIZE", cfg.MaxUploadSize)
-	}
-	if !flags["max-upload-files"] {
-		cfg.MaxUploadFiles = envInt("PAPPICE_MAX_UPLOAD_FILES", cfg.MaxUploadFiles)
-	}
-	if !flags["allowed-upload-types"] {
-		cfg.AllowedUploadTypes = envOr("PAPPICE_ALLOWED_UPLOAD_TYPES", cfg.AllowedUploadTypes)
-	}
-	if !flags["login-rate-limit"] {
-		cfg.LoginRateLimit = envInt("PAPPICE_LOGIN_RATE_LIMIT", cfg.LoginRateLimit)
-	}
-	if !flags["login-rate-window"] {
-		cfg.LoginRateWindow = envDuration("PAPPICE_LOGIN_RATE_WINDOW", cfg.LoginRateWindow)
-	}
-	if !flags["account-link-rate-limit"] {
-		cfg.AccountLinkRateLimit = envInt("PAPPICE_ACCOUNT_LINK_RATE_LIMIT", cfg.AccountLinkRateLimit)
-	}
-	if !flags["account-link-rate-window"] {
-		cfg.AccountLinkRateWindow = envDuration("PAPPICE_ACCOUNT_LINK_RATE_WINDOW", cfg.AccountLinkRateWindow)
-	}
 }
