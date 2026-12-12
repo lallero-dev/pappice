@@ -11,8 +11,9 @@ and a filesystem directory for uploads. It has no external queue or worker servi
 | `internal/app` | Native server configuration, startup, shutdown, and worker orchestration |
 | `internal/server` | HTTP routing, authentication, CSRF, uploads, event projection, webhooks, and embedded assets |
 | `internal/store` | SQLite, migrations, transactional mutations, access rules, and durable outboxes |
-| `internal/notify` | SMTP validation, message rendering, and email delivery |
+| `internal/notify` | Email rendering, SMTP delivery, IMAP polling and reply validation |
 | `internal/backup` | Database and upload snapshots, restore, and recovery |
+| `internal/dblock` | Shared database locks and exclusive restore locks |
 | `internal/security` | Password hashing, tokens, and HMAC helpers |
 | `demo/native` | Standalone native demo, temporary storage, TLS certificate, and cleanup |
 | `demo/browser` | Separate Go module, WebAssembly entry point, and browser host adapters |
@@ -74,6 +75,11 @@ context. SMTP uses one timeout across connection, TLS, and message exchange;
 cancellation closes the connection. Shutdown cancels and waits for workers
 before closing SQLite.
 
+With [IMAP enabled](./configuration.md#replies-through-imap-optional), a worker
+validates incoming mail and passes each reply to `AcceptEmailReply`. The server
+checks attachments. The store verifies the requester and ticket access, then
+saves the public reply through `saveTicketTx`, just like a portal reply.
+
 ## Authentication And Authorization
 
 Browser authentication uses secure session cookies and an API-issued CSRF token.
@@ -93,9 +99,21 @@ reset links. An admin can issue a fresh link for the new address.
 ## Frontend
 
 `internal/server/web` contains plain JavaScript modules and CSS embedded in the
-binary. `app.js` handles orchestration; feature modules own rendering and behavior.
+binary. `app.js` coordinates the feature modules that render the interface.
 
-The [browser demo](../README.md#try-quickly) runs the same handlers and store in a
+Run `npm run demo:gif` with Chromium and FFmpeg to record `assets/demo.gif`
+against a temporary local server.
+
+## Browser demo
+
+Run `npm run demo:browser` with Go 1.26+ and Node.js 22+, then open
+`http://127.0.0.1:8389`. Run `npm run test:browser` to test the static build.
+
+To publish the demo, run `npm run build:browser` and serve `dist/browser/` over
+HTTPS. Subdirectories work without route rewrites. Enable gzip or Brotli for
+WebAssembly. The build includes a precompressed `.wasm.gz` file.
+
+The [live demo](https://demo.pappice.eu/) runs the same handlers and store in a
 dedicated Web Worker. Native builds use `modernc.org/sqlite`; `js/wasm` builds use
 `ncruces/go-sqlite3` with an in-memory database. A local cookie jar retains browser
 sessions inside the worker. API calls never go to the static host.
@@ -121,6 +139,9 @@ timestamps instead of waiting on wall-clock sleeps.
 
 ## Change Guidelines
 
+- Before tagging a release, update `VERSION`, move the release notes out of
+  `Unreleased` in the changelog and check the README for unreleased features.
+  Copy the backend and frontend line counts from `npm run loc` into the README.
 - Prefer the standard library and existing package boundaries.
 - Keep CLI and HTTP code thin over store methods; use one transaction per mutation.
 - Add layers only to remove duplication or isolate a product boundary.

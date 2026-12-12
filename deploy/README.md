@@ -4,7 +4,7 @@ Choose **[Docker Compose](#docker-compose) (recommended)** or
 [binary + systemd](#binary-and-systemd). Both require HTTPS for browser login.
 Published binaries target **linux/amd64** and **linux/arm64**, with checksums.
 
-[HTTPS](#https) · [Operations](#operations) · [Upgrade](#upgrade) · [Restore](#restore) · [Configuration](../docs/configuration.md)
+[HTTPS](#https) · [First customer](#first-customer) · [Operations](#operations) · [Upgrade](#upgrade) · [Restore](#restore) · [Configuration](../docs/configuration.md)
 
 ## Docker Compose
 
@@ -28,9 +28,10 @@ from the repository root:
 docker compose -f deploy/docker/compose.yaml up --build -d
 ```
 
-Open your public HTTPS URL and create the first admin account.
 Compose runs as UID/GID `10001` and writes only to `/data`, `/backups`, and `/tmp`.
 Rename `pappice-data` and `pappice-backups` volumes for additional instances.
+
+Open your public HTTPS URL and [set up your first customer](#first-customer).
 
 ## Binary and systemd
 
@@ -87,7 +88,7 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now pappice.service
 ```
 
-Open `https://$PAPPICE_DOMAIN` and create the first admin account.
+Open `https://$PAPPICE_DOMAIN` and [set up your first customer](#first-customer).
 
 ## HTTPS
 
@@ -132,6 +133,13 @@ Configure your proxy to:
 
 For a proxy in Docker, connect it to Pappice's private Docker network and use
 the service address. Keep Pappice's port private when trusting proxy headers.
+
+## First customer
+
+1. Create the first admin account. Pappice creates a product called **Inbox**.
+2. In **Admin → Staff & Customers → New**, choose **Customer**. Leave the password blank and copy the setup link.
+3. In **Products → Inbox → Members → Add**, select the account and assign the **Customer** [product role](../docs/access.md).
+4. Share the one-time link privately. The customer can set a password and open a ticket in **Inbox**.
 
 ## Operations
 

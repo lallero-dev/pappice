@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Keep ticket details in sync across sessions while preserving drafts and queued edits.
+- Ignore late responses when switching products or leaving a ticket.
+- Prevent duplicate replies when retrying a submission after a lost response.
+- Invalidate unused setup and reset links when an account's email address changes.
+- Add one-click sign-in as admin, staff or customer in the browser demo.
 - Clear the previous account's ticket view on logout.
 - Check ticket read access before queuing and sending notification emails.
 - Add optional IMAP reception of requester replies, including attachments, with
