@@ -63,7 +63,7 @@ are unsupported. The reply address must accept `replies+<token>@example.com`
 and deliver it to this mailbox. Its local part must be at most 23 bytes, without
 `+`. Pappice adds a ticket/requester token in `Reply-To`; keep these addresses private.
 
-Set `AUTHSERV_ID` to the identifier in your receiving server's
+Set `PAPPICE_IMAP_AUTHSERV_ID` to the identifier in your receiving server's
 `Authentication-Results` header, not necessarily the IMAP hostname. The mail server
 must remove forged headers claiming that identifier and supply a DMARC result.
 Pappice requires `dmarc=pass` for the sender's domain, the requester's current email

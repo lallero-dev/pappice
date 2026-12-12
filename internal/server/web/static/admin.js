@@ -200,7 +200,7 @@ function renderEmailNotifications() {
       body: "Queued, sent, and failed email notifications will appear here."
     } : {
       title: "Email is not configured",
-      body: "Set SMTP environment variables to send no-reply notifications."
+      body: "Configure SMTP to send email notifications."
     }));
   }
   for (const notification of state.emailNotifications) {
