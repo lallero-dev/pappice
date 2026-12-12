@@ -12,6 +12,7 @@ let ticketDetailRequestID = 0;
 let ticketRefreshTimer = 0;
 let ticketRefreshInFlight = false;
 const commentDrafts = new Map();
+const pendingTicketFields = new WeakSet();
 
 export function initTickets(options) {
   app = options;
@@ -21,7 +22,6 @@ export function initTickets(options) {
 export function resetTickets() {
   stopTicketRefreshLoop();
   ticketLoadRequestID += 1;
-  ticketDetailRequestID += 1;
   setSelectedTicket(null, { updateRoute: false });
   state.renderedTicketDetailId = null;
   commentDrafts.clear();
@@ -66,13 +66,13 @@ function bindTicketEvents() {
     renderTicketFilterButton();
     loadTickets({ resetPage: true }).catch(showError);
   }, 180));
-  els.productFilter.addEventListener("change", async () => {
+  els.productFilter.addEventListener("change", () => {
     state.ticketProductId = Number(els.productFilter.value) || null;
     setSelectedTicket(null);
     renderProductFilter();
     renderAssigneeFilter();
     updateProductActions();
-    await loadTickets({ resetPage: true });
+    loadTickets({ resetPage: true }).catch(showError);
   });
   els.assigneeFilter.addEventListener("change", () => {
     state.filters.assigneeUserId = els.assigneeFilter.value.trim();
@@ -106,29 +106,27 @@ function bindTicketEvents() {
   }
 }
 
-export async function applyTicketRouteSelection(key) {
-  const requestID = ++ticketDetailRequestID;
-  if (!key) {
-    setSelectedTicket(null, { updateRoute: false });
-    renderTicketsView();
-    return true;
-  }
+export function applyTicketRouteSelection(key) {
   const summary = state.tickets.find((item) => item.key === key);
-  try {
-    const ticket = await request(summary
-      ? `/api/tickets/${summary.id}`
-      : `/api/tickets/key/${encodeURIComponent(key)}`);
+  return selectTicket(summary || { key }, { updateRoute: false });
+}
+
+async function selectTicket({ key, id }, { updateRoute = true } = {}) {
+  let ticket = null;
+  if (key) {
+    const requestID = ++ticketDetailRequestID;
+    try {
+      ticket = await request(id ? `/api/tickets/${id}` : `/api/tickets/key/${encodeURIComponent(key)}`);
+    } catch (error) {
+      if (requestID !== ticketDetailRequestID) return false;
+      if (updateRoute) throw error;
+      showError(error);
+    }
     if (requestID !== ticketDetailRequestID) return false;
-    setSelectedTicket(ticket, { updateRoute: false });
-    return true;
-  } catch (error) {
-    if (requestID !== ticketDetailRequestID) return false;
-    setSelectedTicket(null, { updateRoute: false });
-    showError(error);
-    return false;
-  } finally {
-    if (requestID === ticketDetailRequestID) renderTicketsView();
   }
+  setSelectedTicket(ticket, { updateRoute });
+  renderTicketsView();
+  return !key || Boolean(ticket);
 }
 
 function toggleTicketPopover(popover, button) {
@@ -506,6 +504,7 @@ function resetTicketFilters() {
 
 function clearTicketFilters() {
   resetTicketFilters();
+  renderAssigneeFilter();
   updateProductActions();
   renderCounts();
   loadTickets({ resetPage: true }).catch(showError);
@@ -612,11 +611,7 @@ async function toggleTicketSelection(summary) {
     closeSelectedTicket();
     return;
   }
-  const requestID = ++ticketDetailRequestID;
-  const ticket = await request(`/api/tickets/${summary.id}`);
-  if (requestID !== ticketDetailRequestID) return;
-  setSelectedTicket(ticket);
-  renderTicketsView();
+  await selectTicket(summary);
 }
 
 function ticketPersonLabel(ticket) {
@@ -1050,10 +1045,10 @@ function applyTicketControlOptions(control, options) {
 
 function ticketProperties(ticket, editable) {
   const properties = [
-    ticketProperty("Title", ticket.title || "Untitled ticket"),
+    ticketProperty("Title", el("strong", { className: "ticket-property-title" }, ticket.title || "Untitled ticket")),
     ticketProperty("Product", ticketProductLabel(ticket)),
     ticketProperty("Created", relativeTime(ticket.created_at)),
-    ticketProperty("Updated", relativeTime(ticket.updated_at))
+    ticketProperty("Updated", el("strong", { className: "ticket-property-updated" }, relativeTime(ticket.updated_at)))
   ];
   properties.push(ticketProperty("Requester", ticketRequester(ticket)));
   if (editable) {
@@ -1153,21 +1148,13 @@ function ticketCreateRequestBody(payload, form) {
   return body;
 }
 
-function ticketUpdatePatch(ticket, data) {
-  const patch = {};
-  if (Object.hasOwn(data, "title")) {
-    const title = String(data.title || "").trim();
-    if (title && title !== (ticket.title || "")) patch.title = title;
+function ticketFieldPatch(ticket, { name, value }) {
+  if (name === "assignee_user_id") {
+    const id = Number(value);
+    return id === (ticket.assignee_user_id || 0) ? null : { assignee_user_id: id };
   }
-  if (Object.hasOwn(data, "priority")) {
-    const priority = String(data.priority || "").trim();
-    if (priority && priority !== ticket.priority) patch.priority = priority;
-  }
-  if (Object.hasOwn(data, "assignee_user_id")) {
-    const assigneeUserId = Number(data.assignee_user_id || 0);
-    if (assigneeUserId !== Number(ticket.assignee_user_id || 0)) patch.assignee_user_id = assigneeUserId;
-  }
-  return patch;
+  const text = value.trim();
+  return text && text !== ticket[name] ? { [name]: text } : null;
 }
 
 function commentInput(composer) {
@@ -1180,13 +1167,13 @@ function commentInput(composer) {
 function bindTicketAutosave(form, ticket) {
   let currentTicket = ticket;
   let saveQueue = Promise.resolve();
-  const controls = Array.from(form.querySelectorAll("[name='title'], [name='priority'], [name='assignee_user_id']"));
+  const controls = form.querySelectorAll("[name='title'], [name='priority'], [name='assignee_user_id']");
   const enqueueSave = (patchForTicket, statusControl = null) => {
     saveQueue = saveQueue.then(async () => {
       const latest = state.selectedTicket;
       if (latest?.id === currentTicket.id) currentTicket = latest;
       const patch = patchForTicket(currentTicket);
-      if (Object.keys(patch).length === 0) return;
+      if (!patch) return;
       const statusChanged = Object.hasOwn(patch, "status");
       const assigneeChanged = Object.hasOwn(patch, "assignee_user_id");
       try {
@@ -1208,13 +1195,23 @@ function bindTicketAutosave(form, ticket) {
       } finally {
         if (statusControl) statusControl.disabled = false;
       }
-    });
-    saveQueue = saveQueue.catch(() => {});
+    }).catch(showError);
   };
   for (const control of controls) {
-    const save = () => enqueueSave((current) => ticketUpdatePatch(current, { [control.name]: control.value }));
-    if (control.tagName === "INPUT") control.addEventListener("input", debounce(save, TICKET_AUTOSAVE_DELAY_MS));
-    control.addEventListener("change", save);
+    let timer;
+    const save = () => enqueueSave((current) => {
+      pendingTicketFields.delete(control);
+      return ticketFieldPatch(current, control);
+    });
+    const onEdit = (event) => {
+      // Even a change back to the original value must survive an earlier save.
+      pendingTicketFields.add(control);
+      window.clearTimeout(timer);
+      if (event.type === "input") timer = window.setTimeout(save, TICKET_AUTOSAVE_DELAY_MS);
+      else save();
+    };
+    if (control.tagName === "INPUT") control.addEventListener("input", onEdit);
+    control.addEventListener("change", onEdit);
   }
   const statusControl = form.querySelector("[name='status']");
   statusControl?.addEventListener("change", async () => {
@@ -1244,19 +1241,43 @@ async function saveTicketPatch(ticket, patch) {
 }
 
 function replaceTicket(updated) {
-  state.tickets = state.tickets.map((ticket) => {
-    if (ticket.id !== updated.id) return ticket;
-    const summary = { ...ticket };
-    for (const key of Object.keys(summary)) {
-      if (Object.hasOwn(updated, key)) summary[key] = updated[key];
+  const index = state.tickets.findIndex((ticket) => ticket.id === updated.id);
+  if (index !== -1) {
+    const { attachments, comments, description, status_changes, ...summary } = updated;
+    state.tickets[index] = summary;
+  }
+  const previous = state.selectedTicket;
+  if (previous?.id !== updated.id) return;
+  state.selectedTicket = updated;
+  syncTicketFields(previous, updated);
+}
+
+function syncTicketFields(previous, updated) {
+  // Title, priority and assignment changes do not advance updated_at.
+  const fields = ["title", "priority", "assignee_user_id", "assignee_email", "status", "updated_at"];
+  if (fields.every((name) => previous[name] === updated[name])) return;
+  const pane = els.ticketDetailPane;
+  const mobileTitle = pane.querySelector(".ticket-mobile-title strong");
+  if (mobileTitle) {
+    mobileTitle.textContent = updated.title;
+    mobileTitle.title = updated.title;
+  }
+  const heading = pane.querySelector(".detail-header h3");
+  if (heading) heading.textContent = updated.title;
+  for (const root of [pane, els.modalHost?.form]) {
+    const properties = root?.querySelector(".ticket-properties");
+    if (!properties) continue;
+    if (!canEditTicket(updated)) {
+      properties.replaceWith(ticketProperties(updated, false));
+      continue;
     }
-    return summary;
-  });
-  if (state.selectedTicket?.id === updated.id) {
-    state.selectedTicket = updated;
-    for (const root of [els.ticketDetailPane, els.modalHost?.form]) {
-      for (const control of root?.querySelectorAll("[name='status']") || []) {
-        control.value = updated.status;
+    properties.querySelector(".ticket-property-title").textContent = updated.title;
+    properties.querySelector(".ticket-property-updated").textContent = relativeTime(updated.updated_at);
+    for (const control of root.querySelectorAll(".ticket-title-input, .ticket-properties select")) {
+      if (pendingTicketFields.has(control)) continue;
+      const { name, value } = control;
+      if (previous[name] !== updated[name] && value === String(previous[name] || "")) {
+        control.value = String(updated[name] || "");
       }
     }
   }
@@ -1748,12 +1769,12 @@ function svgPath(d, attrs = {}) {
 }
 
 export function closeSelectedTicket() {
-  ticketDetailRequestID += 1;
   setSelectedTicket(null);
   renderTicketsView();
 }
 
 export function setSelectedTicket(ticket, { updateRoute = true } = {}) {
+  ticketDetailRequestID += 1;
   const previousId = state.selectedTicket?.id;
   state.selectedTicket = ticket || null;
   if (!ticket || ticket.id !== previousId) {
