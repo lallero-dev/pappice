@@ -2,20 +2,24 @@
 
 ## Unreleased
 
+## v0.18.0 - 2026-12-12
+
+**Database migration required (schema 8 → 9), even with IMAP disabled.**
+Back up with your current version, stop Pappice and run `pappice db migrate`
+with the new binary before restarting.
+
+- Let requesters reply to ticket notifications by email, including attachments.
+  IMAP is optional and disabled by default. Pappice verifies senders and filters duplicate replies.
 - Keep ticket details in sync across sessions while preserving drafts and queued edits.
 - Ignore late responses when switching products or leaving a ticket.
 - Prevent duplicate replies when retrying a submission after a lost response.
 - Invalidate unused setup and reset links when an account's email address changes.
-- Add one-click sign-in as admin, staff or customer in the browser demo.
 - Clear the previous account's ticket view on logout.
 - Check ticket read access before queuing and sending notification emails.
-- Add optional IMAP reception of requester replies, including attachments, with
-  sender checks and durable deduplication.
 - Avoid resending accepted SMTP notifications if the connection fails during logout.
 - Report upload archive finalization errors before publishing a backup.
 - Include attachments when the configured upload directory is a symbolic link.
-
-Database migration required: run `pappice db migrate` before starting the new binary.
+- Add one-click sign-in as admin, staff or customer in the browser demo.
 
 ## v0.17.0 - 2026-10-22
 

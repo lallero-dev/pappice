@@ -21,7 +21,7 @@ Each tab has its own data. Reload to start over. To try file uploads,
 - Staff assign tickets, set priorities and filter the queue by product, status, assignee or unread activity.
 - Public replies and internal notes support file uploads, drag and drop, pasted images and inline previews.
 - Admins manage accounts, issue one-time setup or reset links, assign [product roles](./docs/access.md) and review the audit log.
-- Optional [SMTP notifications](./docs/configuration.md#email) link directly to the ticket. [Requester replies via IMAP](./docs/configuration.md#replies-through-imap-optional) are available on `main` ([unreleased](./CHANGELOG.md#unreleased)).
+- Optional [SMTP notifications](./docs/configuration.md#email) link directly to the ticket. Enable [IMAP](./docs/configuration.md#replies-through-imap-optional) to let requesters reply by email.
 - [API tokens and webhooks](./docs/integrations.md) connect Pappice to other tools.
 
 ## Install
