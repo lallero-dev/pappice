@@ -11,67 +11,21 @@ import (
 )
 
 type ticketPatchInput struct {
-	Title           *string           `json:"title"`
-	Description     *string           `json:"description"`
-	Status          *string           `json:"status"`
-	Priority        *string           `json:"priority"`
-	AssigneeUserID  *int64            `json:"assignee_user_id"`
+	store.UpdateTicket
 	NotifyRequester *bool             `json:"notify_requester"`
 	Comment         *store.AddComment `json:"comment"`
 }
 
-func (input ticketPatchInput) updateTicket() store.UpdateTicket {
-	return store.UpdateTicket{
-		Title:          input.Title,
-		Description:    input.Description,
-		Status:         input.Status,
-		Priority:       input.Priority,
-		AssigneeUserID: input.AssigneeUserID,
-	}
-}
-
-func (input ticketPatchInput) hasTicketPatch() bool {
-	return input.Title != nil || input.Description != nil || input.Status != nil || input.Priority != nil || input.AssigneeUserID != nil
-}
-
 func (s *Server) handleProductTickets(w http.ResponseWriter, r *http.Request, auth authContext, productID int64, access productAccess) {
-	switch r.Method {
-	case http.MethodGet:
-		if !access.read {
-			respondError(w, http.StatusNotFound, "not found")
-			return
-		}
-		query := r.URL.Query()
-		limit, offset := paginationParams(r, 50, 500)
-		result, err := s.listTicketsForQuery(auth.User, ticketSummaryFilter(query, productID, limit, offset))
-		if err != nil {
-			respondStoreError(w, err)
-			return
-		}
-		respondJSON(w, http.StatusOK, map[string]any{
-			"tickets":      result.Tickets,
-			"counts":       result.Counts,
-			"unread_total": result.UnreadTotal,
-			"limit":        result.Limit,
-			"offset":       result.Offset,
-			"has_more":     result.HasMore,
-			"statuses":     store.Statuses(),
-			"priorities":   store.Priorities(),
-		})
-	case http.MethodPost:
-		if !access.createTicket {
-			respondError(w, http.StatusForbidden, "ticket creation access is required")
-			return
-		}
-		ticket, ok := s.createTicketFromRequest(w, r, auth, productID)
-		if !ok {
-			return
-		}
-		s.dispatchEventsSoon()
-		s.respondTicketForUser(w, http.StatusCreated, auth.User, ticket)
-	default:
-		methodNotAllowed(w, http.MethodGet, http.MethodPost)
+	if r.Method == http.MethodGet && !access.read {
+		respondError(w, http.StatusNotFound, "not found")
+		return
 	}
+	if r.Method == http.MethodPost && !access.createTicket {
+		respondError(w, http.StatusForbidden, "ticket creation access is required")
+		return
+	}
+	s.serveTickets(w, r, auth, productID)
 }
 
 func (s *Server) handleTickets(w http.ResponseWriter, r *http.Request) {
@@ -79,19 +33,26 @@ func (s *Server) handleTickets(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	s.serveTickets(w, r, auth, 0)
+}
+
+func (s *Server) serveTickets(w http.ResponseWriter, r *http.Request, auth authContext, productID int64) {
 	switch r.Method {
 	case http.MethodGet:
-		query := r.URL.Query()
-		productID, _ := strconv.ParseInt(query.Get("product_id"), 10, 64)
 		limit, offset := paginationParams(r, 50, 500)
-		result, err := s.listTicketsForQuery(auth.User, ticketSummaryFilter(query, productID, limit, offset))
+		filter := ticketSummaryFilter(r.URL.Query(), productID, limit, offset)
+		result, err := s.listTicketsForQuery(auth.User, filter)
 		if err != nil {
 			respondStoreError(w, err)
 			return
 		}
+		if productID != 0 {
+			result.Statuses = store.Statuses()
+			result.Priorities = store.Priorities()
+		}
 		respondJSON(w, http.StatusOK, result)
 	case http.MethodPost:
-		ticket, ok := s.createTicketFromRequest(w, r, auth, 0)
+		ticket, ok := s.createTicketFromRequest(w, r, auth, productID)
 		if !ok {
 			return
 		}
@@ -284,7 +245,7 @@ func (s *Server) applyTicketPatch(w http.ResponseWriter, r *http.Request, auth a
 		return store.Ticket{}, false
 	}
 	attachments := attachmentInputs(uploads)
-	hasPatch := input.hasTicketPatch()
+	hasPatch := !input.UpdateTicket.Empty()
 	hasAttachments := len(attachments) > 0
 	if hasAttachments && input.Comment == nil {
 		input.Comment = &store.AddComment{Visibility: "public"}
@@ -320,7 +281,7 @@ func (s *Server) applyTicketPatch(w http.ResponseWriter, r *http.Request, auth a
 
 	result, err := s.store.SaveTicket(store.SaveTicketInput{
 		TicketID:               ticket.ID,
-		Patch:                  input.updateTicket(),
+		Patch:                  input.UpdateTicket,
 		Comment:                comment,
 		Attachments:            attachments,
 		ActorUserID:            auth.User.ID,
@@ -464,9 +425,14 @@ type ticketListResult struct {
 	Limit       int                   `json:"limit"`
 	Offset      int                   `json:"offset"`
 	HasMore     bool                  `json:"has_more"`
+	Statuses    []string              `json:"statuses,omitempty"`
+	Priorities  []string              `json:"priorities,omitempty"`
 }
 
 func ticketSummaryFilter(query url.Values, productID int64, limit, offset int) store.TicketSummaryFilter {
+	if productID == 0 {
+		productID, _ = strconv.ParseInt(query.Get("product_id"), 10, 64)
+	}
 	assigneeUserID, _ := strconv.ParseInt(query.Get("assignee_user_id"), 10, 64)
 	return store.TicketSummaryFilter{
 		Query:                      query.Get("q"),

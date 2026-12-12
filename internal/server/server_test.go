@@ -457,6 +457,14 @@ func TestTicketListPaginationAndSorting(t *testing.T) {
 	if first.Counts["all"] != 3 || first.Counts["open"] != 3 {
 		t.Fatalf("ticket aggregates changed by pagination: %#v", first.Counts)
 	}
+	if first.Statuses != nil || first.Priorities != nil {
+		t.Fatal("global list included product metadata")
+	}
+	product := getPage("/api/products/" + itoa(productID) + "/tickets?product_id=999&limit=1")
+	if len(product.Tickets) != 1 || product.Tickets[0].ProductID != productID || !product.HasMore ||
+		len(product.Statuses) == 0 || len(product.Priorities) == 0 {
+		t.Fatalf("product ticket page = %#v", product)
+	}
 
 	second := getPage("/api/tickets?status=open&sort=title&direction=asc&limit=2&offset=2")
 	if len(second.Tickets) != 1 || second.Tickets[0].Title != "Zulu" || second.HasMore {
