@@ -67,10 +67,3 @@ func parseDotEnvValue(value string) (string, error) {
 	}
 	return value, nil
 }
-
-func envOr(key, fallback string) string {
-	if value := os.Getenv(key); value != "" {
-		return value
-	}
-	return fallback
-}

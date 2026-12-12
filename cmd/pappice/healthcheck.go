@@ -3,7 +3,6 @@ package main
 import (
 	"crypto/tls"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"net"
@@ -56,22 +55,8 @@ func parseHealthcheckConfig(args []string, output io.Writer) (app.Config, int, b
 		fmt.Fprintln(fs.Output(), "Flags:")
 		fs.PrintDefaults()
 	}
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return cfg, 0, false
-		}
-		return cfg, 2, false
-	}
-	if fs.NArg() != 0 {
-		fmt.Fprintf(output, "pappice healthcheck: unexpected argument %q\n", fs.Arg(0))
-		return cfg, 2, false
-	}
-	if err := loadDotEnv(".env"); err != nil {
-		fmt.Fprintf(output, "load .env: %v\n", err)
-		return cfg, 1, false
-	}
-	applyEnv(fs)
-	return cfg, 0, true
+	code, ok := parseConfigFlags(fs, args, 0)
+	return cfg, code, ok
 }
 
 func healthcheckClient(skipTLSVerify bool) *http.Client {

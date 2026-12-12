@@ -42,6 +42,30 @@ func TestRuntimeEnvValueFormats(t *testing.T) {
 	}
 }
 
+func TestStorageFlags(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("PAPPICE_DB", "env.db")
+	t.Setenv("PAPPICE_UPLOAD_DIR", "env-uploads")
+	t.Setenv("PAPPICE_BACKUP_DIR", "env-backups")
+	t.Setenv("PAPPICE_YES", "true")
+	t.Setenv("PAPPICE_DRY_RUN", "true")
+
+	cfg := app.DefaultConfig()
+	fs := storageFlagSet("pappice restore", &cfg, io.Discard)
+	yes := fs.Bool("yes", false, "")
+	if code, ok := parseConfigFlags(fs, []string{"-db", "flag.db", "latest"}, 1); !ok || code != 0 {
+		t.Fatalf("parse restore flags: ok=%v code=%d", ok, code)
+	}
+	if *yes || fs.Arg(0) != "latest" || cfg.DBPath != "flag.db" || cfg.UploadDir != "env-uploads" || cfg.BackupDir != "env-backups" {
+		t.Fatalf("restore: yes=%v target=%q db=%q uploads=%q backups=%q", *yes, fs.Arg(0), cfg.DBPath, cfg.UploadDir, cfg.BackupDir)
+	}
+	fs = dbFlagSet("pappice db migrate", &cfg, io.Discard)
+	dryRun := fs.Bool("dry-run", false, "")
+	if code, ok := parseConfigFlags(fs, nil, 0); !ok || code != 0 || *dryRun || cfg.DBPath != "env.db" {
+		t.Fatalf("migrate: ok=%v code=%d dry-run=%v db=%q", ok, code, *dryRun, cfg.DBPath)
+	}
+}
+
 func TestLoadDotEnv(t *testing.T) {
 	path := filepath.Join(t.TempDir(), ".env")
 	content := `

@@ -1,8 +1,6 @@
 package main
 
 import (
-	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"strings"
@@ -38,8 +36,9 @@ func printDBUsage(w io.Writer) {
 }
 
 func runDBStatus(args []string, stdout, stderr io.Writer) int {
-	cfg, code, ok := parseDBConfig("pappice db status", args, stderr)
-	if !ok {
+	cfg := app.DefaultConfig()
+	fs := dbFlagSet("pappice db status", &cfg, stderr)
+	if code, ok := parseConfigFlags(fs, args, 0); !ok {
 		return code
 	}
 	status, err := store.InspectMigration(cfg.DBPath)
@@ -55,89 +54,19 @@ func runDBStatus(args []string, stdout, stderr io.Writer) int {
 }
 
 func runDBMigrate(args []string, stdout, stderr io.Writer) int {
-	cfg, dryRun, code, ok := parseDBMigrateConfig(args, stderr)
-	if !ok {
+	cfg := app.DefaultConfig()
+	fs := dbFlagSet("pappice db migrate", &cfg, stderr)
+	dryRun := fs.Bool("dry-run", false, "validate migrations on a temporary database copy")
+	if code, ok := parseConfigFlags(fs, args, 0); !ok {
 		return code
 	}
-	result, err := store.Migrate(cfg.DBPath, store.MigrationOptions{DryRun: dryRun})
+	result, err := store.Migrate(cfg.DBPath, store.MigrationOptions{DryRun: *dryRun})
 	if err != nil {
 		fmt.Fprintf(stderr, "pappice db migrate: %v\n", err)
 		return 1
 	}
 	printMigrationResult(stdout, result)
 	return 0
-}
-
-func parseDBConfig(name string, args []string, output io.Writer) (app.Config, int, bool) {
-	cfg := app.DefaultConfig()
-	fs := flag.NewFlagSet(name, flag.ContinueOnError)
-	fs.SetOutput(output)
-	fs.Usage = func() {
-		fmt.Fprintf(fs.Output(), "Usage: %s [flags]\n\nFlags:\n", name)
-		fs.PrintDefaults()
-	}
-	fs.StringVar(&cfg.DBPath, "db", cfg.DBPath, "path to SQLite database file")
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return cfg, 0, false
-		}
-		return cfg, 2, false
-	}
-	if fs.NArg() != 0 {
-		fmt.Fprintf(output, "%s: unexpected argument %q\n", name, fs.Arg(0))
-		return cfg, 2, false
-	}
-	if err := loadDotEnv(".env"); err != nil {
-		fmt.Fprintf(output, "load .env: %v\n", err)
-		return cfg, 1, false
-	}
-	if !flagWasVisited(fs, "db") {
-		cfg.DBPath = envOr("PAPPICE_DB", cfg.DBPath)
-	}
-	return cfg, 0, true
-}
-
-func parseDBMigrateConfig(args []string, output io.Writer) (app.Config, bool, int, bool) {
-	cfg := app.DefaultConfig()
-	var dryRun bool
-	fs := flag.NewFlagSet("pappice db migrate", flag.ContinueOnError)
-	fs.SetOutput(output)
-	fs.Usage = func() {
-		fmt.Fprintln(fs.Output(), "Usage: pappice db migrate [flags]")
-		fmt.Fprintln(fs.Output())
-		fmt.Fprintln(fs.Output(), "Flags:")
-		fs.PrintDefaults()
-	}
-	fs.StringVar(&cfg.DBPath, "db", cfg.DBPath, "path to SQLite database file")
-	fs.BoolVar(&dryRun, "dry-run", false, "validate migrations on a temporary database copy")
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return cfg, dryRun, 0, false
-		}
-		return cfg, dryRun, 2, false
-	}
-	if fs.NArg() != 0 {
-		fmt.Fprintf(output, "pappice db migrate: unexpected argument %q\n", fs.Arg(0))
-		return cfg, dryRun, 2, false
-	}
-	if err := loadDotEnv(".env"); err != nil {
-		fmt.Fprintf(output, "load .env: %v\n", err)
-		return cfg, dryRun, 1, false
-	}
-	if !flagWasVisited(fs, "db") {
-		cfg.DBPath = envOr("PAPPICE_DB", cfg.DBPath)
-	}
-	return cfg, dryRun, 0, true
-}
-
-func flagWasVisited(fs *flag.FlagSet, name string) bool {
-	visited := false
-	fs.Visit(func(item *flag.Flag) {
-		if item.Name == name {
-			visited = true
-		}
-	})
-	return visited
 }
 
 func printMigrationStatus(w io.Writer, status store.MigrationStatus) {
