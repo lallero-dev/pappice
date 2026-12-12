@@ -47,15 +47,14 @@ CGO_ENABLED="${CGO_ENABLED:-0}" GOOS="$target_os" GOARCH="$target_arch" go build
   ./cmd/pappice
 
 install -m 0755 "$binary" "$package_dir/$package_binary"
-install -m 0644 VERSION LICENSE README.md CHANGELOG.md SECURITY.md "$package_dir/"
-install -m 0644 .env.example "$package_dir/.env.example"
-mkdir -p "$package_dir/deploy/docker" "$package_dir/deploy/nginx" "$package_dir/deploy/systemd" "$package_dir/docs"
-install -m 0644 docs/*.md "$package_dir/docs/"
-install -m 0644 deploy/README.md "$package_dir/deploy/README.md"
-install -m 0644 deploy/systemd/pappice.env.example "$package_dir/deploy/systemd/"
-install -m 0644 deploy/docker/compose.yaml deploy/docker/pappice.env.example "$package_dir/deploy/docker/"
-install -m 0644 deploy/nginx/pappice.conf.example "$package_dir/deploy/nginx/"
-install -m 0644 deploy/systemd/pappice.service "$package_dir/deploy/systemd/pappice.service"
+for file in VERSION LICENSE README.md CHANGELOG.md SECURITY.md .env.example \
+  docs/*.md benchmark/README.md assets/demo.gif internal/server/web/static/logo.svg \
+  deploy/README.md deploy/docker/compose.yaml deploy/docker/pappice.env.example \
+  deploy/nginx/pappice.conf.example deploy/systemd/pappice.env.example deploy/systemd/pappice.service
+do
+  mkdir -p "$package_dir/$(dirname "$file")"
+  install -m 0644 "$file" "$package_dir/$file"
+done
 
 tar -C "$dist_dir" -czf "$archive" "$archive_root"
 (cd "$dist_dir" && sha256_file "$(basename "$archive")" > "$(basename "$checksum")")
