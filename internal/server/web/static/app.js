@@ -16,8 +16,7 @@ import {
   canAccessProductsView,
   canManageProduct,
   currentProduct,
-  isAdmin,
-  isCustomer
+  isAdmin
 } from "./access.js";
 import {
   clearAppAlert,
@@ -100,8 +99,8 @@ function contrastColor(hex) {
 }
 
 async function boot() {
-  initAdmin({ loadGlobalWebhooks, loadProducts, renderAssigneeFilter, syncRoute });
-  initProducts({ loadProducts, loadUsers, setSelectedTicket, switchView, syncRoute });
+  initAdmin({ loadGlobalWebhooks, loadProducts, syncRoute });
+  initProducts({ loadProducts, setSelectedTicket, switchView, syncRoute });
   initTickets({ closeProfileMenu, loadProducts, openProductModal, switchView, syncRoute });
   bindEvents();
   await loadHealth();
@@ -245,11 +244,6 @@ function renderAccountLinkForm({ purpose, user = null, expiresAt = "", loading =
 
 async function enterApp() {
   const user = state.user;
-  if (!isCustomer()) {
-    await loadUsers();
-  } else {
-    renderAssigneeFilter();
-  }
   await loadProducts();
   if (state.user !== user) return;
   showApp();
@@ -371,7 +365,7 @@ function openProfileModal() {
         })
       });
       renderProfileMenu();
-      if (!isCustomer()) await loadUsers();
+      if (state.view === "admin" && state.adminSection === "accounts") await loadUsers();
     }
   });
 }

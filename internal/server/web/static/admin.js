@@ -1,4 +1,4 @@
-import { request } from "./api.js";
+import { listUsers, request } from "./api.js";
 import { formatBytes } from "./attachments.js";
 import { badge, debounce, el, labelize, relativeTime } from "./components.js";
 import { ADMIN_SECTIONS, DEFAULT_ADMIN_SECTION, els, fullDateFormatter, shortDateFormatter, state } from "./state.js";
@@ -70,10 +70,7 @@ async function loadAdminSection(section) {
 }
 
 export async function loadUsers() {
-  const payload = await request("/api/users");
-  state.users = payload.users || [];
-  app.renderAssigneeFilter();
-  renderUsers();
+  renderUsers(await listUsers());
 }
 
 async function loadTokens() {
@@ -146,9 +143,9 @@ function validAdminSection(section) {
   return ADMIN_SECTIONS.includes(section);
 }
 
-function renderUsers() {
+function renderUsers(users) {
   els.userList.replaceChildren();
-  for (const user of state.users) {
+  for (const user of users) {
     const row = el("div", { className: "admin-row" });
     const edit = el("button", { className: "ghost-button", type: "button" }, "Edit");
     edit.addEventListener("click", () => openUserModal(user));

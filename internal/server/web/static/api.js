@@ -1,6 +1,11 @@
 import { state } from "./state.js";
 import { platform } from "./platform.js";
 
+export async function listUsers() {
+  const { users } = await request("/api/users");
+  return users || [];
+}
+
 export async function request(path, options = {}) {
   return requestWithCSRFRefresh(path, options, true);
 }

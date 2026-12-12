@@ -34,7 +34,6 @@ export const state = {
   assignees: [],
   requesters: [],
   products: [],
-  users: [],
   members: [],
   webhooks: [],
   globalWebhooks: [],

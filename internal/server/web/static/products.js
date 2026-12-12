@@ -1,4 +1,4 @@
-import { request } from "./api.js";
+import { listUsers, request } from "./api.js";
 import { badge, el, labelize, relativeTime, splitList } from "./components.js";
 import { DEFAULT_PRODUCT_SECTION, PRODUCT_SECTIONS, els, state } from "./state.js";
 import { accountLabel, accountName, canManageProduct, currentProductDetail, isAdmin, manageableProducts } from "./access.js";
@@ -8,7 +8,7 @@ let app = {};
 let sectionLoadRequestID = 0;
 const sectionLoaders = {
   general: () => renderProductGeneral(),
-  members: (requestID) => Promise.all([app.loadUsers(), loadMembers(requestID)]),
+  members: loadMembers,
   webhooks: loadProductWebhooks,
   deliveries: loadProductDeliveries
 };
@@ -43,7 +43,7 @@ function bindProductEvents() {
     if (open) openProductDetail(Number(open.getAttribute("data-product-open"))).catch(showError);
   });
   els.deleteProductButton.addEventListener("click", () => deleteCurrentProduct().catch(showError));
-  els.addMemberButton.addEventListener("click", () => openMemberModal());
+  els.addMemberButton.addEventListener("click", () => openAddMemberModal().catch(showError));
   els.addGlobalWebhookButton.addEventListener("click", () => openWebhookModal("global"));
   els.addWebhookButton.addEventListener("click", () => openWebhookModal("product"));
 }
@@ -215,7 +215,7 @@ function renderMembers() {
   for (const member of state.members) {
     const row = el("div", { className: "admin-row", "data-member-user": String(member.user_id) });
     const edit = el("button", { className: "ghost-button", type: "button" }, "Edit");
-    edit.addEventListener("click", () => openMemberModal(member));
+    edit.addEventListener("click", () => openEditMemberModal(member));
     row.append(
       el("div", { className: "admin-row-main" }, accountLabel(member)),
       badge(member.role, "priority-normal"),
@@ -379,20 +379,27 @@ async function updateCurrentProduct(data) {
   showAppAlert("Product updated.");
 }
 
-function openMemberModal(member = null) {
-  if (member) {
-    els.modalHost.open({
-      title: `Edit ${accountName(member)}`,
-      submitText: "Save",
-      content: memberEditContent(member),
-      onSubmit: async (data) => {
-        await upsertMember({ user_id: member.user_id, role: data.role });
-      }
-    });
-    return;
+function openEditMemberModal(member) {
+  els.modalHost.open({
+    title: `Edit ${accountName(member)}`,
+    submitText: "Save",
+    content: memberEditContent(member),
+    onSubmit: (data) => upsertMember({ user_id: member.user_id, role: data.role })
+  });
+}
+
+async function openAddMemberModal() {
+  const requestID = sectionLoadRequestID;
+  els.addMemberButton.disabled = true;
+  let users;
+  try {
+    users = await listUsers();
+  } finally {
+    els.addMemberButton.disabled = false;
   }
+  if (requestID !== sectionLoadRequestID || state.view !== "product" || state.productMode !== "detail" || els.modalHost.isOpen()) return;
   const account = el("select", { name: "user_id" });
-  for (const user of state.users.filter((user) => !user.disabled)) {
+  for (const user of users.filter((user) => !user.disabled)) {
     account.append(new Option(accountLabel(user), String(user.id)));
   }
   els.modalHost.open({
@@ -402,9 +409,7 @@ function openMemberModal(member = null) {
       formField("Account", account),
       productRoleField("viewer")
     ]),
-    onSubmit: async (data) => {
-      await upsertMember({ user_id: Number(data.user_id), role: data.role });
-    }
+    onSubmit: (data) => upsertMember({ user_id: Number(data.user_id), role: data.role })
   });
 }
 
