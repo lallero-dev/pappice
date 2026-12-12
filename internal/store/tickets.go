@@ -98,7 +98,7 @@ func (s *Store) CreateTicketWithAttachments(input CreateTicket, attachments []Cr
 	if err := insertTicketCreatedEventTx(tx, ticket, EventActorFromUser(actor), now); err != nil {
 		return Ticket{}, err
 	}
-	ticket, err = getTicketTx(tx, ticket.ID)
+	ticket, err = readTicketTx(tx, ticketByIDSQL, ticket.ID)
 	if err != nil {
 		return Ticket{}, err
 	}
@@ -184,7 +184,7 @@ func (s *Store) TicketSummaryForUser(user User, ticketID int64) (TicketSummary, 
 }
 
 func (s *Store) GetTicket(id int64) (Ticket, error) {
-	return s.getTicket(id)
+	return s.readTicket(ticketByIDSQL, id)
 }
 
 func (s *Store) GetTicketByKey(key string) (Ticket, error) {
@@ -192,15 +192,17 @@ func (s *Store) GetTicketByKey(key string) (Ticket, error) {
 	if !ok {
 		return Ticket{}, ErrNotFound
 	}
-	row := s.db.QueryRow(ticketSelectSQL+` WHERE p.key = ? AND i.number = ?`, productKey, number)
-	ticket, err := scanTicket(row)
-	if errors.Is(err, sql.ErrNoRows) {
-		return Ticket{}, ErrNotFound
-	}
+	return s.readTicket(ticketSelectSQL+` WHERE p.key = ? AND i.number = ?`, productKey, number)
+}
+
+// Read the ticket and its conversation from the same SQLite snapshot.
+func (s *Store) readTicket(query string, args ...any) (Ticket, error) {
+	tx, err := s.db.Begin()
 	if err != nil {
 		return Ticket{}, err
 	}
-	return ticket, s.hydrateTicket(&ticket)
+	defer tx.Rollback()
+	return readTicketTx(tx, query, args...)
 }
 
 func (s *Store) SaveTicket(input SaveTicketInput) (SaveTicketResult, error) {
@@ -220,10 +222,9 @@ func saveTicketTx(tx *sql.Tx, input SaveTicketInput) (SaveTicketResult, error) {
 	if input.ActorUserID < 1 {
 		return SaveTicketResult{}, fmt.Errorf("%w: actor user is required", ErrValidation)
 	}
-	hasPatch := ticketPatchPresent(input.Patch)
+	hasPatch := !input.Patch.Empty()
 	hasAttachments := len(input.Attachments) > 0
-	hasCommentBody := input.Comment != nil && strings.TrimSpace(input.Comment.Body) != ""
-	hasComment := input.Comment != nil && (hasCommentBody || hasAttachments)
+	hasComment := input.Comment != nil && (hasAttachments || strings.TrimSpace(input.Comment.Body) != "")
 	if !hasPatch && input.Comment != nil && !hasComment {
 		_, _, err := normalizeComment(*input.Comment, false)
 		return SaveTicketResult{}, err
@@ -231,7 +232,7 @@ func saveTicketTx(tx *sql.Tx, input SaveTicketInput) (SaveTicketResult, error) {
 	if !hasPatch && !hasComment && !hasAttachments {
 		return SaveTicketResult{}, fmt.Errorf("%w: ticket changes or comment are required", ErrValidation)
 	}
-	previous, err := getTicketRecordTx(tx, input.TicketID)
+	previous, err := scanTicket(tx.QueryRow(ticketByIDSQL, input.TicketID))
 	if err != nil {
 		return SaveTicketResult{}, err
 	}
@@ -258,7 +259,7 @@ func saveTicketTx(tx *sql.Tx, input SaveTicketInput) (SaveTicketResult, error) {
 		return SaveTicketResult{}, err
 	}
 	if replayed {
-		current, err := getTicketTx(tx, input.TicketID)
+		current, err := readTicketTx(tx, ticketByIDSQL, input.TicketID)
 		if err != nil {
 			return SaveTicketResult{}, err
 		}
@@ -327,7 +328,7 @@ func saveTicketTx(tx *sql.Tx, input SaveTicketInput) (SaveTicketResult, error) {
 		return SaveTicketResult{}, err
 	}
 
-	current, err = getTicketTx(tx, input.TicketID)
+	current, err = readTicketTx(tx, ticketByIDSQL, input.TicketID)
 	if err != nil {
 		return SaveTicketResult{}, err
 	}
@@ -362,7 +363,7 @@ func insertTicketSavedEventsTx(tx *sql.Tx, input SaveTicketInput, result SaveTic
 		HasPatch:               result.HasPatch,
 		PublicComment:          result.PublicComment,
 		AssignmentChanged:      result.AssignmentChanged,
-		OnlyAssigneePatch:      ticketPatchOnlyAssignee(input.Patch),
+		OnlyAssigneePatch:      input.Patch.onlyAssignee(),
 		PreviousStatus:         result.Previous.Status,
 		CurrentStatus:          current.Status,
 		PreviousAssignee:       result.Previous.AssigneeEmail,
@@ -420,12 +421,12 @@ func ticketEventPayloadJSON(payload TicketEventPayload) (string, error) {
 	return string(data), nil
 }
 
-func ticketPatchOnlyAssignee(patch UpdateTicket) bool {
-	return patch.AssigneeUserID != nil && patch.Title == nil && patch.Description == nil && patch.Status == nil && patch.Priority == nil
+func (patch UpdateTicket) Empty() bool {
+	return patch == (UpdateTicket{})
 }
 
-func ticketPatchPresent(patch UpdateTicket) bool {
-	return patch.Title != nil || patch.Description != nil || patch.Status != nil || patch.Priority != nil || patch.AssigneeUserID != nil
+func (patch UpdateTicket) onlyAssignee() bool {
+	return patch.AssigneeUserID != nil && patch == (UpdateTicket{AssigneeUserID: patch.AssigneeUserID})
 }
 
 func applyTicketPatch(current *Ticket, patch UpdateTicket, now time.Time) error {
@@ -648,7 +649,7 @@ func (s *Store) DeleteTicket(id int64, event EventContext) ([]string, error) {
 	}
 	defer tx.Rollback()
 
-	ticket, err := getTicketRecordTx(tx, id)
+	ticket, err := scanTicket(tx.QueryRow(ticketByIDSQL, id))
 	if err != nil {
 		return nil, err
 	}
@@ -723,62 +724,24 @@ func orphanedAttachmentStorageKeysTx(tx *sql.Tx, storageKeys []string) ([]string
 	return orphaned, nil
 }
 
-func (s *Store) getTicket(id int64) (Ticket, error) {
-	row := s.db.QueryRow(ticketSelectSQL+` WHERE i.id = ?`, id)
-	ticket, err := scanTicket(row)
-	if errors.Is(err, sql.ErrNoRows) {
-		return Ticket{}, ErrNotFound
-	}
+func readTicketTx(tx *sql.Tx, query string, args ...any) (Ticket, error) {
+	ticket, err := scanTicket(tx.QueryRow(query, args...))
 	if err != nil {
 		return Ticket{}, err
 	}
-	return ticket, s.hydrateTicket(&ticket)
-}
-
-func getTicketTx(tx *sql.Tx, id int64) (Ticket, error) {
-	ticket, err := getTicketRecordTx(tx, id)
-	if err != nil {
-		return Ticket{}, err
-	}
-	return ticket, hydrateTicketTx(tx, &ticket)
-}
-
-func getTicketRecordTx(tx *sql.Tx, id int64) (Ticket, error) {
-	row := tx.QueryRow(ticketSelectSQL+` WHERE i.id = ?`, id)
-	ticket, err := scanTicket(row)
-	if errors.Is(err, sql.ErrNoRows) {
-		return Ticket{}, ErrNotFound
-	}
-	if err != nil {
+	if err := loadTicketDetails(tx, &ticket); err != nil {
 		return Ticket{}, err
 	}
 	return ticket, nil
 }
 
-func (s *Store) hydrateTicket(ticket *Ticket) error {
-	return hydrateTicketWithQuery(s.db, ticket)
-}
-
-func hydrateTicketTx(tx *sql.Tx, ticket *Ticket) error {
-	return hydrateTicketWithQuery(tx, ticket)
-}
-
-type ticketQueryer interface {
-	Query(query string, args ...any) (*sql.Rows, error)
-}
-
-func hydrateTicketWithQuery(queryer ticketQueryer, ticket *Ticket) error {
-	ticket.Key = fmt.Sprintf("%s-%d", ticket.ProductKey, ticket.Number)
-	ticket.Attachments = nil
-	ticket.Comments = nil
-	ticket.StatusChanges = nil
-
-	commentRows, err := queryer.Query(`
+func loadTicketDetails(tx *sql.Tx, ticket *Ticket) error {
+	commentRows, err := tx.Query(`
 		SELECT c.id, COALESCE(NULLIF(author_by_id.display_name, ''), c.author), c.author_user_id, c.body, c.visibility, c.created_at
 		FROM comments c
 		LEFT JOIN users author_by_id ON author_by_id.id = c.author_user_id
 		WHERE c.ticket_id = ?
-		ORDER BY c.created_at`, ticket.ID)
+		ORDER BY c.created_at, c.id`, ticket.ID)
 	if err != nil {
 		return err
 	}
@@ -803,7 +766,7 @@ func hydrateTicketWithQuery(queryer ticketQueryer, ticket *Ticket) error {
 		return err
 	}
 
-	statusRows, err := queryer.Query(`
+	statusRows, err := tx.Query(`
 		SELECT sc.id, sc.actor_user_id, COALESCE(NULLIF(u.display_name, ''), u.email),
 		       sc.previous_status, sc.current_status, sc.created_at
 		FROM ticket_status_changes sc
@@ -834,7 +797,7 @@ func hydrateTicketWithQuery(queryer ticketQueryer, ticket *Ticket) error {
 	for i := range ticket.Comments {
 		commentIndexes[ticket.Comments[i].ID] = i
 	}
-	attachmentRows, err := queryer.Query(`
+	attachmentRows, err := tx.Query(`
 		SELECT id, ticket_id, comment_id, filename, content_type, size_bytes, sha256, storage_key, created_by_user_id, created_at
 		FROM attachments
 		WHERE ticket_id = ?
@@ -883,6 +846,8 @@ const ticketSelectSQL = `
 	JOIN users requester ON requester.id = i.requester_user_id
 	JOIN users creator ON creator.id = i.created_by_user_id`
 
+const ticketByIDSQL = ticketSelectSQL + ` WHERE i.id = ?`
+
 func scanTicket(rows scanner) (Ticket, error) {
 	var ticket Ticket
 	var closed nullDBTime
@@ -893,6 +858,9 @@ func scanTicket(rows scanner) (Ticket, error) {
 		&ticket.RequesterName, &ticket.RequesterEmail, &ticket.CreatedByUserID, &ticket.CreatedByName,
 		&created, &updated, &closed,
 	); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return Ticket{}, ErrNotFound
+		}
 		return Ticket{}, err
 	}
 	ticket.CreatedAt = created.Time
