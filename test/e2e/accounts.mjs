@@ -4,11 +4,7 @@ import { runInPage, waitForDocumentReady } from "../tools/browser-page.mjs";
 async function setupFirstAdmin(cdp) {
   await runInPage(cdp, async (input) => {
     const { setValue, waitFor } = pageTools();
-    await waitFor(() => {
-      const form = document.querySelector("#setupForm");
-      return form && !form.hidden;
-    }, "first-run setup form");
-    const form = document.querySelector("#setupForm");
+    const form = await waitFor(() => document.querySelector("#authView:not([hidden]) #setupForm:not([hidden])"), "first-run setup form");
     setValue(form.querySelector("[name='email']"), input.email);
     setValue(form.querySelector("[name='display_name']"), input.displayName);
     setValue(form.querySelector("[name='password']"), input.password);

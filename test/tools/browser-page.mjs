@@ -141,7 +141,7 @@ function keyEventParams(key) {
 }
 
 function isTransientNavigationError(error) {
-  return /Execution context was destroyed|Cannot find context with specified id/.test(error?.message || "");
+  return /Execution context was destroyed|Cannot find context with specified id|Inspected target navigated or closed/.test(error?.message || "");
 }
 
 function sleep(ms) {

@@ -4,14 +4,14 @@ import https from "node:https";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { dirname, resolve } from "node:path";
+import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
 import { findChromium } from "./chromium.mjs";
 import { generateCertificate } from "./local-certificate.mjs";
 
-const toolDir = dirname(fileURLToPath(import.meta.url));
-const repoRoot = resolve(toolDir, "../..");
+const toolDir = path.dirname(fileURLToPath(import.meta.url));
+const repoRoot = path.resolve(toolDir, "../..");
 
 async function startLocalPappice(options = {}) {
   const chromiumPath = findChromium(options.chromiumPath);
@@ -35,7 +35,7 @@ async function startLocalPappice(options = {}) {
   try {
     await buildApp(binaryPath);
     await generateCertificate(certPath, keyPath);
-    state.smtpServer = await startFakeSMTP();
+    if (options.emailNotifications !== false) state.smtpServer = await startFakeSMTP();
 
     const appPort = await freePort();
     const appURL = `https://127.0.0.1:${appPort}`;
@@ -45,12 +45,11 @@ async function startLocalPappice(options = {}) {
       binaryPath,
       certPath,
       dbPath,
-      emailNotifications: options.emailNotifications ?? true,
       env: options.env || {},
       keyPath,
       notificationDelay: options.notificationDelay || "1h",
       sessionTTL: options.sessionTTL || "2h",
-      smtpPort: state.smtpServer.port
+      smtpPort: state.smtpServer?.port
     });
     await waitForHTTPS(`${appURL}/api/health`, state.appProcess);
 
@@ -203,35 +202,29 @@ async function buildApp(binaryPath) {
   await runCommand("go", ["build", "-o", binaryPath, "./cmd/pappice"], { cwd: repoRoot });
 }
 
-function startApp({ appPort, appURL, binaryPath, certPath, dbPath, emailNotifications, env, keyPath, notificationDelay, sessionTTL, smtpPort }) {
-  const appEnv = {
-    ...process.env,
-    ...env,
-    PAPPICE_EMAIL_NOTIFICATIONS: emailNotifications ? "true" : "false",
-    PAPPICE_PUBLIC_URL: appURL,
-    PAPPICE_SMTP_FROM: "no-reply@example.test",
-    PAPPICE_SMTP_HOST: "127.0.0.1",
-    PAPPICE_SMTP_PASSWORD: "",
-    PAPPICE_SMTP_PORT: String(smtpPort),
-    PAPPICE_SMTP_TLS_MODE: "none",
-    PAPPICE_SMTP_USER: ""
-  };
-  return spawnProcess(binaryPath, [
+function startApp({ appPort, appURL, binaryPath, certPath, dbPath, env, keyPath, notificationDelay, sessionTTL, smtpPort }) {
+  const args = [
     "serve",
     "-addr", `127.0.0.1:${appPort}`,
     "-db", dbPath,
     "-tls-cert", certPath,
     "-tls-key", keyPath,
     "-public-url", appURL,
-    "-smtp-host", "127.0.0.1",
-    "-smtp-port", String(smtpPort),
-    "-smtp-from", "no-reply@example.test",
-    "-smtp-tls-mode", "none",
     "-notification-delay", notificationDelay,
     "-session-ttl", sessionTTL
-  ], {
-    cwd: repoRoot,
-    env: appEnv,
+  ];
+  if (smtpPort) {
+    args.push(
+      "-smtp-host", "127.0.0.1",
+      "-smtp-port", String(smtpPort),
+      "-smtp-from", "no-reply@example.test",
+      "-smtp-tls-mode", "none"
+    );
+  }
+  const inherited = Object.entries(process.env).filter(([key]) => !key.startsWith("PAPPICE_"));
+  return spawnProcess(binaryPath, args, {
+    cwd: path.dirname(dbPath),
+    env: { ...Object.fromEntries(inherited), ...env },
     label: "pappice"
   });
 }
@@ -311,65 +304,38 @@ async function runCommand(command, args, options = {}) {
 }
 
 async function startFakeSMTP() {
-  const messages = [];
   const sockets = new Set();
   const server = net.createServer((socket) => {
     sockets.add(socket);
     socket.on("close", () => sockets.delete(socket));
-    socket.setEncoding("utf8");
     socket.write("220 pappice-local\r\n");
-    let buffer = "";
     let dataMode = false;
-    let dataLines = [];
-    let message = { from: "", to: [], data: "" };
-
-    socket.on("data", (chunk) => {
-      buffer += chunk;
-      while (buffer.includes("\n")) {
-        const index = buffer.indexOf("\n");
-        const line = buffer.slice(0, index).replace(/\r$/, "");
-        buffer = buffer.slice(index + 1);
-        if (dataMode) {
-          if (line === ".") {
-            message.data = dataLines.join("\r\n");
-            messages.push(message);
-            message = { from: "", to: [], data: "" };
-            dataLines = [];
-            dataMode = false;
-            socket.write("250 OK\r\n");
-          } else {
-            dataLines.push(line);
-          }
-          continue;
-        }
-
-        const upper = line.toUpperCase();
-        if (upper.startsWith("EHLO") || upper.startsWith("HELO")) {
-          socket.write("250-localhost\r\n250 OK\r\n");
-        } else if (upper.startsWith("AUTH")) {
-          socket.write("235 Authentication successful\r\n");
-        } else if (upper.startsWith("MAIL FROM:")) {
-          message.from = line.slice("MAIL FROM:".length).trim();
-          socket.write("250 OK\r\n");
-        } else if (upper.startsWith("RCPT TO:")) {
-          message.to.push(line.slice("RCPT TO:".length).trim());
-          socket.write("250 OK\r\n");
-        } else if (upper === "DATA") {
+    const lines = createInterface({ input: socket, crlfDelay: Infinity });
+    lines.on("line", (line) => {
+      if (dataMode) {
+        if (line !== ".") return;
+        dataMode = false;
+        socket.write("250 OK\r\n");
+        return;
+      }
+      switch (line.split(" ", 1)[0].toUpperCase()) {
+        case "DATA":
           dataMode = true;
           socket.write("354 End data with <CR><LF>.<CR><LF>\r\n");
-        } else if (upper === "RSET") {
-          message = { from: "", to: [], data: "" };
-          dataLines = [];
-          dataMode = false;
+          break;
+        case "QUIT":
+          socket.end("221 Bye\r\n");
+          break;
+        case "EHLO":
+        case "HELO":
+        case "MAIL":
+        case "RCPT":
+        case "RSET":
+        case "NOOP":
           socket.write("250 OK\r\n");
-        } else if (upper === "NOOP") {
-          socket.write("250 OK\r\n");
-        } else if (upper === "QUIT") {
-          socket.write("221 Bye\r\n");
-          socket.end();
-        } else {
-          socket.write("250 OK\r\n");
-        }
+          break;
+        default:
+          socket.write("500 Unknown command\r\n");
       }
     });
   });
@@ -381,7 +347,6 @@ async function startFakeSMTP() {
     });
   });
   return {
-    messages,
     port: server.address().port,
     close: () => new Promise((resolvePromise) => {
       let settled = false;
