@@ -45,14 +45,15 @@ try {
   await page.send("Runtime.enable");
   await waitForDocumentReady(page);
   console.log("Static demo loaded; waiting for Go and SQLite.");
-  await runInPage(page, async () => {
+  const firstRole = await runInPage(page, async () => {
     const { waitFor } = pageTools();
     await waitFor(() => !document.querySelector("#authView").hidden, "browser demo login", 25000);
-    document.querySelector("#loginForm").requestSubmit();
+    document.querySelector("[data-demo-role='admin']").click();
     await waitFor(() => !document.querySelector("#appView").hidden, "browser demo signed in", 20000);
     await waitFor(() => document.querySelector("#ticketList")?.textContent.includes("Login page"), "seeded ticket list", 20000);
-    return true;
+    return document.querySelector("#profileRole").textContent;
   });
+  assert.equal(firstRole, "Admin");
   console.log("Admin login and seeded tickets work.");
   await runInPage(page, async () => {
     const { modalRoot, openModalRoot, setValue, waitFor } = pageTools();
@@ -161,12 +162,13 @@ try {
     await waitFor(() => !document.querySelector("#authView").hidden, "independent tab login", 25000);
     const { request } = await import("./static/api.js");
     const session = await request("/api/session");
-    document.querySelector("#loginForm").requestSubmit();
+    document.querySelector("[data-demo-role='staff']").click();
     await waitFor(() => !document.querySelector("#appView").hidden, "second tab sign in", 20000);
     const tickets = await request("/api/tickets?q=Created");
-    return { authenticated: session.authenticated, tickets: tickets.tickets.length };
+    const role = document.querySelector("#profileRole").textContent;
+    return { authenticated: session.authenticated, tickets: tickets.tickets.length, role };
   });
-  assert.deepEqual(isolated, { authenticated: false, tickets: 0 });
+  assert.deepEqual(isolated, { authenticated: false, tickets: 0, role: "Staff" });
   await secondPage.close();
   secondPage = null;
   await page.send("Target.closeTarget", { targetId: secondTarget.targetId });
@@ -202,10 +204,7 @@ try {
     if (list.textContent.includes(title) || detail.textContent.includes("Works offline") || search.value) {
       throw new Error("Ticket state survived demo logout");
     }
-    const form = document.querySelector("#loginForm");
-    setValue(form.elements.email, "customer@example.test");
-    setValue(form.elements.password, "pappice-demo");
-    form.requestSubmit();
+    document.querySelector("[data-demo-role='customer']").click();
     await waitFor(() => !document.querySelector("#appView").hidden, "customer sign in", 20000);
     if (list.textContent.includes(title) || detail.textContent.includes("Works offline")) {
       throw new Error("Customer view contains the previous account's ticket");
@@ -214,16 +213,22 @@ try {
     const { platform } = await import("./static/platform.js");
     const admin = await platform.fetch("/api/tokens");
     const products = await request("/api/products");
-    return { forbidden: admin.status, adminHidden: document.querySelector("#adminTab").hidden, products: products.products.length };
+    const role = document.querySelector("#profileRole").textContent;
+    return { role, forbidden: admin.status, adminHidden: document.querySelector("#adminTab").hidden, products: products.products.length };
   });
-  assert.deepEqual(customer, { forbidden: 403, adminHidden: true, products: 1 });
+  assert.deepEqual(customer, { role: "Customer", forbidden: 403, adminHidden: true, products: 1 });
 
   await page.send("Page.reload", { ignoreCache: false });
   await waitForDocumentReady(page);
   const reset = await runInPage(page, async () => {
-    const { waitFor } = pageTools();
+    const { setValue, waitFor } = pageTools();
     await waitFor(() => !document.querySelector("#authView").hidden, "login after reset", 25000);
-    document.querySelector("#loginForm").requestSubmit();
+    const form = document.querySelector("#loginForm");
+    form.querySelector("summary").click();
+    if (!form.elements.email.checkVisibility()) throw new Error("Manual login form is hidden");
+    setValue(form.elements.email, "admin@example.test");
+    setValue(form.elements.password, "pappice-demo");
+    form.querySelector("button[type='submit']").click();
     await waitFor(() => !document.querySelector("#appView").hidden, "login after reset", 20000);
     const { request } = await import("./static/api.js");
     const payload = await request("/api/tickets?q=Created%20inside%20WebAssembly");

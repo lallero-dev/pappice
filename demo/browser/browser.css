@@ -1,5 +1,31 @@
+body {
+  display: grid;
+  grid-template-rows: auto auto 1fr;
+  height: auto;
+  min-height: 100dvh;
+}
+
 body.app-mode {
   grid-template-rows: auto auto minmax(0, 1fr);
+}
+
+.auth-wrap {
+  min-height: auto;
+}
+
+#loginForm summary {
+  color: var(--blue);
+  cursor: pointer;
+}
+
+#loginForm details :is(label, button) {
+  margin-top: 12px;
+  width: 100%;
+}
+
+#loginForm:has(button:disabled) [data-demo-role] {
+  cursor: wait;
+  opacity: 0.6;
 }
 
 .browser-demo {
@@ -10,6 +36,7 @@ body.app-mode {
   flex-wrap: wrap;
   gap: 8px 16px;
   padding: 7px 18px;
+  position: relative;
 }
 
 .browser-demo p {
@@ -18,7 +45,6 @@ body.app-mode {
 
 .browser-demo details {
   margin-left: auto;
-  position: relative;
 }
 
 .browser-demo summary {
@@ -32,8 +58,8 @@ body.app-mode {
   box-shadow: var(--shadow);
   padding: 12px;
   position: absolute;
-  right: 0;
-  top: 28px;
+  right: 18px;
+  top: 100%;
   width: min(320px, 85vw);
   z-index: 100;
 }
